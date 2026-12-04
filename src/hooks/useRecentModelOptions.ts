@@ -14,7 +14,15 @@ interface RecentModelOptionsResult {
   rememberModel: (model: string) => void;
 }
 
-/** Merge this account's provider-specific local history ahead of server options. */
+/**
+ * Merge this account's provider-specific local history ahead of server options.
+ *
+ * `serverOptions.length > 0` ⇒ the list is the LOADED live catalog, so history
+ * entries the operator deleted from the catalog are filtered out (2026-12-05
+ * bug: deleted models kept reappearing on the phone, replayed from the local
+ * MRU). An empty list means the caller is on its hardcoded fallback presets —
+ * pass through unfiltered (nothing to filter against).
+ */
 export const useRecentModelOptions = (
   provider: EffortProvider,
   serverOptions: ReadonlyArray<ModelOption>,
@@ -30,7 +38,7 @@ export const useRecentModelOptions = (
   );
 
   const modelOptions = useMemo(
-    () => mergeRecentModelOptions(recentModels, serverOptions),
+    () => mergeRecentModelOptions(recentModels, serverOptions, serverOptions.length > 0),
     [recentModels, serverOptions],
   );
   const rememberModel = useCallback(

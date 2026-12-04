@@ -27,10 +27,18 @@ export const nextRecentModels = (
  * Put provider-scoped local history before the server catalog, deduplicating by
  * model id. When a historical id is still in the catalog, retain its server
  * label while moving it to the historical position.
+ *
+ * `filterToCatalog` (2026-12-05): when the caller's list is the LOADED server
+ * catalog (non-empty), history entries no longer in the catalog are dropped —
+ * the operator deleted that model, and replaying it from local AsyncStorage
+ * resurrected deleted ids in the picker. Callers pass `false` (default) when
+ * the list is a hardcoded fallback preset (nothing to filter against) or an
+ * intentionally unfiltered surface.
  */
 export const mergeRecentModelOptions = (
   recentModels: ReadonlyArray<string>,
   serverOptions: ReadonlyArray<ModelOption>,
+  filterToCatalog = false,
 ): ModelOption[] => {
   const catalogByValue = new Map(
     serverOptions.map(option => [modelKey(option.value), option]),
@@ -49,6 +57,7 @@ export const mergeRecentModelOptions = (
   for (const recent of recentModels) {
     const value = recent.trim();
     if (!value) continue;
+    if (filterToCatalog && !catalogByValue.has(modelKey(value))) continue;
     append(catalogByValue.get(modelKey(value)) ?? { label: value, value });
   }
   serverOptions.forEach(append);
