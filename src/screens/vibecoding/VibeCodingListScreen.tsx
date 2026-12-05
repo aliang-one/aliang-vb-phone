@@ -16,7 +16,6 @@ import {
   Pressable,
   TouchableOpacity,
   RefreshControl,
-  useWindowDimensions,
 } from 'react-native';
 import Animated, {
   cancelAnimation,
@@ -36,9 +35,14 @@ import { useTranslation } from 'react-i18next';
 import { useTheme } from '../../theme/useTheme';
 import { SafeAreaWrapper } from '../../components/layout/SafeAreaWrapper';
 import { TopAppBar } from '../../components/layout/TopAppBar';
+import { ContentColumn } from '../../components/layout/ContentColumn';
+import { useResponsiveLayout } from '../../hooks/useResponsiveLayout';
+import { PANE_LIST_WIDTH } from '../../theme/layout';
+import { VibeCodingSessionScreen } from './VibeCodingSessionScreen';
 import { SearchBar } from '../../components/input/SearchBar';
 import { DeferredMount } from '../../components/shared/DeferredMount';
 import { StatusChip } from '../../components/shared/StatusChip';
+import { IconBadge } from '../../components/visual/IconBadge';
 import { ConnectionFailedCard } from '../../components/shared/ConnectionFailedCard';
 import { VibeSessionCard } from '../../components/vibecoding/VibeSessionCard';
 import {
@@ -119,6 +123,27 @@ const canCreateTerminalOnDevice = (device?: Device) =>
 
 const sortTerminalDeviceChoices = (left: Device, right: Device) => {
   return left.name.localeCompare(right.name);
+};
+
+/** Wide-layout detail pane before a session is picked. */
+const SessionPaneEmpty: React.FC = () => {
+  const { theme } = useTheme();
+  const { t } = useTranslation('vibecoding');
+  return (
+    <View style={styles.paneEmpty}>
+      <IconBadge name="chat" tone="neutral" size={44} iconSize={22} />
+      <Text style={[theme.typography.titleMd, { color: theme.colors.onSurface }]}>
+        {t('listScreen.paneEmptyTitle')}
+      </Text>
+      <Text
+        style={[
+          theme.typography.bodySm,
+          { color: theme.colors.onSurfaceVariant, textAlign: 'center' },
+        ]}>
+        {t('listScreen.paneEmptyBody')}
+      </Text>
+    </View>
+  );
 };
 
 interface SegmentedTabProps {
@@ -234,7 +259,29 @@ export const VibeCodingListScreen: React.FC = () => {
   const { t } = useTranslation('vibecoding');
   const { theme, isDark } = useTheme();
   const navigation = useNavigation<Navigation>();
-  const { width } = useWindowDimensions();
+  // Window width drives the pager's page width. On medium/wide (iPad) the rail
+  // replaces the bottom bar, swiping between segments is disabled (the segmented
+  // tab switches instantly instead) and lists/floating controls align to the
+  // readable column via columnInset. On wide the screen splits into a master
+  // list (fixed width) and the session shown as an embedded detail pane.
+  const { width, contentWidth, hasRail, columnInset, isWide } = useResponsiveLayout();
+  const twoPane = isWide;
+  // Page width must be the RAIL-NARROWED content width: on medium the pager
+  // viewport is window-88 (RootNavigator shell), so sizing pages to the raw
+  // window width clips every page's trailing ~88pt — unreachable, since
+  // swiping is disabled on this tier. Compact: contentWidth === width.
+  const pagerWidth = twoPane ? PANE_LIST_WIDTH : contentWidth;
+  // Selected session for the wide-layout detail pane (undefined = empty state).
+  const [paneSessionId, setPaneSessionId] = useState<string | undefined>(
+    undefined,
+  );
+  const clearPaneSession = useCallback(() => setPaneSessionId(undefined), []);
+  // Stable so VibeSessionCard's memo holds: tap opens the embedded pane on wide,
+  // otherwise the card keeps its own default navigation.
+  const handleOpenSession = useCallback(
+    (session: { id: string }) => setPaneSessionId(session.id),
+    [],
+  );
   // 浮动 tab 栏：列表/FAB/设备选择器都要避开栏体高度。
   // 直接读 context（测试等无导航器环境缺省 0），useBottomTabBarHeight 会抛错。
   const tabBarHeight = useContext(BottomTabBarHeightContext) ?? 0;
@@ -416,16 +463,16 @@ export const VibeCodingListScreen: React.FC = () => {
     activeTabKeyRef.current = key;
     setActiveTabKey(key);
     progress.value = index;
-    pendingPageRef.current = { offset: index * width, animated: false };
-    pagerRef.current?.scrollTo({ x: index * width, animated: false });
-  }, [tabs, width, progress]);
+    pendingPageRef.current = { offset: index * pagerWidth, animated: false };
+    pagerRef.current?.scrollTo({ x: index * pagerWidth, animated: false });
+  }, [tabs, pagerWidth, progress]);
 
   useLayoutEffect(() => {
     const previous = pagerLayoutRef.current;
-    if (previous?.tabs === tabs && previous.width === width) return;
-    pagerLayoutRef.current = { tabs, width };
+    if (previous?.tabs === tabs && previous.width === pagerWidth) return;
+    pagerLayoutRef.current = { tabs, width: pagerWidth };
     syncPagerToTab();
-  }, [tabs, width, syncPagerToTab]);
+  }, [tabs, pagerWidth, syncPagerToTab]);
 
   const deviceStatusIndex = useMemo(
     () => buildDeviceStatusIndex(devices),
@@ -649,7 +696,13 @@ export const VibeCodingListScreen: React.FC = () => {
       ),
     [terminalDeviceChoices, terminalDevicePage],
   );
-  const devicePickerWidth = Math.min(328, Math.max(264, width - 96));
+  // In the wide two-pane layout the picker is anchored inside the 360pt master
+  // column: a 328pt panel 90pt from its right edge would overflow 58pt past the
+  // pane and get clipped by the native screen bounds, so it hugs the pane with
+  // a 16pt margin on both sides instead.
+  const devicePickerWidth = twoPane
+    ? PANE_LIST_WIDTH - 32
+    : Math.min(328, Math.max(264, width - 96));
   const [voiceDevice, setVoiceDevice] = useState<Device | undefined>();
   const voiceTargetDevice = voiceDevice ?? newTerminalDevice;
 
@@ -860,20 +913,26 @@ export const VibeCodingListScreen: React.FC = () => {
     if (!tab) return;
     activeTabKeyRef.current = tab.key;
     setActiveTabKey(tab.key);
-    pendingPageRef.current = { offset: index * width, animated: true };
+    // A full-window page glide reads as a lag on iPad; switch in place there and
+    // drive the indicator directly (no scroll events will follow).
+    const animated = !hasRail;
+    pendingPageRef.current = { offset: index * pagerWidth, animated };
     setTerminalDevicePickerOpen(false);
     setTerminalDevicePage(0);
     clearNewTermHold(true);
     // progress updates via onScroll while the pager animates — keeps the
     // indicator perfectly in sync with the page glide.
-    pagerRef.current?.scrollTo({ x: index * width, animated: true });
+    if (!animated) {
+      progress.value = index;
+    }
+    pagerRef.current?.scrollTo({ x: index * pagerWidth, animated });
   };
 
   const onPagerScroll = (event: {
     nativeEvent: { contentOffset: { x: number } };
   }) => {
     const offset = event.nativeEvent.contentOffset.x;
-    const position = Math.max(0, Math.min(tabs.length - 1, offset / width));
+    const position = Math.max(0, Math.min(tabs.length - 1, offset / pagerWidth));
     // A scrollTo can be clamped against the previous content width. Keep the
     // requested identity until native layout catches up, or a user starts a drag.
     const pending = pendingPageRef.current;
@@ -920,10 +979,12 @@ export const VibeCodingListScreen: React.FC = () => {
     }
     return { approvals, previews };
   }, [filtered]);
-  return (
-    <SafeAreaWrapper>
-      <TopAppBar title="VibeCoding" subtitle="SESSIONS · TERMINALS" />
-      <View
+  // Phone: tabs, search and the pager stack under the app bar, with the FAB and
+  // device picker floating over them. Wide: the same blocks move into a fixed
+  // master column and the selected session renders beside them as a pane.
+  const master = (
+    <>
+      <ContentColumn
         style={[
           styles.tabBarContainer,
           {
@@ -931,8 +992,7 @@ export const VibeCodingListScreen: React.FC = () => {
               ? `${theme.colors.primary}66`
               : theme.colors.outlineVariant,
           },
-        ]}
-      >
+        ]}>
         {tabs.map((tab, index) => (
           <SegmentedTab
             key={tab.key}
@@ -951,14 +1011,14 @@ export const VibeCodingListScreen: React.FC = () => {
             onPress={() => goToTab(index)}
           />
         ))}
-      </View>
-      <View style={styles.searchContainer}>
+      </ContentColumn>
+      <ContentColumn style={styles.searchContainer}>
         <SearchBar
           value={query}
           onChangeText={setQuery}
           placeholder={t('listScreen.searchPlaceholder')}
         />
-      </View>
+      </ContentColumn>
 
       <DeferredMount
         fallback={
@@ -982,6 +1042,7 @@ export const VibeCodingListScreen: React.FC = () => {
           ref={pagerRef}
           horizontal
           pagingEnabled
+          scrollEnabled={!hasRail}
           showsHorizontalScrollIndicator={false}
           scrollEventThrottle={16}
           onScroll={onPagerScroll}
@@ -998,16 +1059,14 @@ export const VibeCodingListScreen: React.FC = () => {
           style={styles.pager}
         >
           {tabs.map(tab => (
-            <View key={tab.key} testID={`${tab.key}-page`} style={{ width }}>
+            <View key={tab.key} testID={`${tab.key}-page`} style={{ width: pagerWidth }}>
               {tab.key === 'vibecoding' ? (
                 <ScrollView
                   nestedScrollEnabled
-                  contentContainerStyle={[
-                    styles.content,
-                    { paddingBottom: 40 + tabBarHeight },
-                  ]}
+                  contentContainerStyle={{ paddingBottom: 40 + tabBarHeight }}
                   refreshControl={refreshControl}
                 >
+                  <ContentColumn style={styles.content}>
                   <View style={styles.sectionHeader}>
                     <Text
                       style={[
@@ -1139,6 +1198,7 @@ export const VibeCodingListScreen: React.FC = () => {
                     <VibeSessionCard
                       key={session.id}
                       session={session}
+                      onPress={twoPane ? handleOpenSession : undefined}
                       disabled={isDeviceStatusOffline(
                         deviceStatusIndex.get(session.deviceId),
                       )}
@@ -1169,16 +1229,15 @@ export const VibeCodingListScreen: React.FC = () => {
                         : t('listScreen.emptySessions')}
                     </Text>
                   ) : null}
+                  </ContentColumn>
                 </ScrollView>
               ) : tab.key === 'tasks' ? (
                 <ScrollView
                   nestedScrollEnabled
-                  contentContainerStyle={[
-                    styles.content,
-                    { paddingBottom: 40 + tabBarHeight },
-                  ]}
+                  contentContainerStyle={{ paddingBottom: 40 + tabBarHeight }}
                   refreshControl={refreshControl}
                 >
+                  <ContentColumn style={styles.content}>
                   <View style={styles.sectionHeader}>
                     <Text
                       style={[
@@ -1195,17 +1254,16 @@ export const VibeCodingListScreen: React.FC = () => {
                     error={goalError}
                     partialError={goalPartialError}
                   />
+                  </ContentColumn>
                 </ScrollView>
               ) : (
                 <View style={styles.terminalPage}>
                   <ScrollView
                     nestedScrollEnabled
-                    contentContainerStyle={[
-                      styles.content,
-                      { paddingBottom: 40 + tabBarHeight },
-                    ]}
+                    contentContainerStyle={{ paddingBottom: 40 + tabBarHeight }}
                     refreshControl={refreshControl}
                   >
+                    <ContentColumn style={styles.content}>
                     <View style={styles.sectionHeader}>
                       <Text
                         style={[
@@ -1255,6 +1313,7 @@ export const VibeCodingListScreen: React.FC = () => {
                           : t('listScreen.emptyTerminals')}
                       </Text>
                     ) : null}
+                    </ContentColumn>
                   </ScrollView>
                 </View>
               )}
@@ -1262,6 +1321,10 @@ export const VibeCodingListScreen: React.FC = () => {
           ))}
         </ScrollView>
       </DeferredMount>
+    </>
+  );
+  const floating = (
+    <>
 
       {activeTabKey === 'terminals' && terminalDevicePickerOpen ? (
         <Pressable
@@ -1279,7 +1342,7 @@ export const VibeCodingListScreen: React.FC = () => {
           testID="new-term-device-picker"
           style={[
             styles.newTermDevicePicker,
-            { width: devicePickerWidth, bottom: 18 + tabBarHeight },
+            { width: devicePickerWidth, bottom: 18 + tabBarHeight, right: twoPane ? 16 : 90 + columnInset },
             {
               backgroundColor: isDark
                 ? theme.colors.surfaceContainerHigh
@@ -1589,7 +1652,7 @@ export const VibeCodingListScreen: React.FC = () => {
         <View
           style={[
             styles.newTermFabShadow,
-            { bottom: 24 + tabBarHeight },
+            { bottom: 24 + tabBarHeight, right: 16 + (twoPane ? 0 : columnInset) },
             !newTerminalDevice ? styles.newTermFabDisabled : null,
           ]}
         >
@@ -1703,6 +1766,41 @@ export const VibeCodingListScreen: React.FC = () => {
           ) : null}
         </View>
       ) : null}
+    </>
+  );
+
+  return (
+    <SafeAreaWrapper>
+      <TopAppBar title="VibeCoding" subtitle="SESSIONS · TERMINALS" />
+      {twoPane ? (
+        <View style={styles.twoPane}>
+          <View
+            style={[
+              styles.masterPane,
+              { borderRightColor: theme.colors.outlineVariant },
+            ]}>
+            {master}
+            {floating}
+          </View>
+          <View style={styles.detailPane}>
+            {paneSessionId ? (
+              <VibeCodingSessionScreen
+                key={paneSessionId}
+                embedded
+                sessionId={paneSessionId}
+                onClose={clearPaneSession}
+              />
+            ) : (
+              <SessionPaneEmpty />
+            )}
+          </View>
+        </View>
+      ) : (
+        <>
+          {master}
+          {floating}
+        </>
+      )}
 
       <VoiceToBashModal
         visible={voiceModal}
@@ -1777,6 +1875,26 @@ const styles = StyleSheet.create({
   },
   pager: {
     flex: 1,
+  },
+  // Wide (iPad landscape) master/detail split: fixed list column + session pane.
+  twoPane: {
+    flex: 1,
+    flexDirection: 'row',
+  },
+  masterPane: {
+    width: PANE_LIST_WIDTH,
+    borderRightWidth: StyleSheet.hairlineWidth,
+  },
+  detailPane: {
+    flex: 1,
+    minWidth: 0,
+  },
+  paneEmpty: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 10,
+    padding: 24,
   },
   devicePickerBackdrop: {
     position: 'absolute',
@@ -2059,7 +2177,10 @@ const styles = StyleSheet.create({
   },
   content: {
     paddingHorizontal: 16,
-    paddingBottom: 40,
+    // No paddingBottom here: the ScrollView's contentContainerStyle already
+    // carries `40 + tabBarHeight`; keeping it on both nodes stacks (+40pt dead
+    // space on iPhone) because ContentColumn mounts styles.content on a
+    // separate inner view. It was dead pre-WIP (overridden in the same array).
     paddingTop: 4,
   },
   terminalPage: {

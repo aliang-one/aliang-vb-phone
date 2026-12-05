@@ -1,7 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import {
   ActivityIndicator,
-  Dimensions,
   Modal,
   Pressable,
   ScrollView,
@@ -16,6 +15,7 @@ import Animated, {
   withTiming,
 } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useLatestWindowSize } from '../../hooks/useLatestWindowSize';
 import { useTheme } from '../../theme/useTheme';
 import { useTranslation } from 'react-i18next';
 import {
@@ -29,7 +29,6 @@ import type { StructuredActivityEvent } from '../../data/platformModels';
 // 遮罩 / 关闭按钮 / 硬件返回键收起。重字段（tools 轨迹 + result 全文）打开时
 // 经 fetchStructuredEventDetail('synth:<task_id>') 按需拉——synth 事件不在
 // 结构化缓存里，PhoneServer 详情端点按 task_id 从 subagents 镜像现取。
-const SCREEN_WIDTH = Dimensions.get('window').width;
 const OPEN_MS = 280;
 const CLOSE_MS = 220;
 
@@ -49,7 +48,8 @@ export const SubagentDrawer: React.FC<SubagentDrawerProps> = ({ open, event, onC
   const { theme } = useTheme();
   const { t } = useTranslation('vibecoding');
   const insets = useSafeAreaInsets();
-  const tx = useSharedValue(SCREEN_WIDTH);
+  const windowSize = useLatestWindowSize();
+  const tx = useSharedValue(windowSize.current.width);
   const [loaded, setLoaded] = useState<Loaded>({});
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState(false);
@@ -58,11 +58,11 @@ export const SubagentDrawer: React.FC<SubagentDrawerProps> = ({ open, event, onC
   // visible=false + 300ms 延迟兜底——与 BottomSheet 的 CLOSE_MS 同款纪律，
   // 避免动画被卸载掐断闪烁）。
   useEffect(() => {
-    tx.value = withTiming(open ? 0 : SCREEN_WIDTH, {
+    tx.value = withTiming(open ? 0 : windowSize.current.width, {
       duration: open ? OPEN_MS : CLOSE_MS,
       easing: Easing.out(Easing.cubic),
     });
-  }, [open, tx]);
+  }, [open, tx, windowSize]);
 
   // 打开时按需拉重字段（result 全文 + tools 轨迹）。event 为 null（已关闭）
   // 不拉；同 task_id 重开复用上一次结果（React state 随 event 切换重置）。
@@ -119,6 +119,8 @@ export const SubagentDrawer: React.FC<SubagentDrawerProps> = ({ open, event, onC
           style={[
             styles.panel,
             {
+              // 92% on phones; capped to a side column on iPad.
+              width: Math.min(Math.round(windowSize.current.width * 0.92), 480),
               backgroundColor: theme.colors.surface,
               paddingTop: insets.top,
               paddingBottom: insets.bottom,
@@ -223,7 +225,6 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(0,0,0,0.45)',
   },
   panel: {
-    width: Math.round(SCREEN_WIDTH * 0.92),
     height: '100%',
     borderTopLeftRadius: 16,
     borderBottomLeftRadius: 16,

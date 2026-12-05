@@ -13,6 +13,7 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaWrapper } from '../../components/layout/SafeAreaWrapper';
+import { ContentColumn } from '../../components/layout/ContentColumn';
 import { IconBadge } from '../../components/visual/IconBadge';
 import { GlassPanel } from '../../components/shared/GlassPanel';
 import { GlowButton } from '../../components/shared/GlowButton';
@@ -153,6 +154,8 @@ export const LoginScreen: React.FC = () => {
         <ScrollView
           keyboardShouldPersistTaps="handled"
           contentContainerStyle={styles.content}>
+          {/* iPad: keep the sign-in form a form-sized column instead of a 750pt card. */}
+          <ContentColumn style={styles.column} maxWidth={480}>
           <View style={styles.langRow}>
             {(['en', 'zh'] as const).map(opt => (
               <Pressable
@@ -271,7 +274,8 @@ export const LoginScreen: React.FC = () => {
 	          <Text style={[theme.typography.codeSm, styles.endpointText, { color: theme.colors.onSurfaceVariant }]}>
 	            {ALIANG_ACCOUNT_BASE_URL}
 	          </Text>
-	        </ScrollView>
+          </ContentColumn>
+        </ScrollView>
       </KeyboardAvoidingView>
     </SafeAreaWrapper>
   );
@@ -330,6 +334,8 @@ const styles = StyleSheet.create({
     flexGrow: 1,
     justifyContent: 'center',
     padding: 16,
+  },
+  column: {
     gap: 14,
   },
   langRow: {

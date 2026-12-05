@@ -54,7 +54,8 @@ interface VibeSessionCardProps {
   session: VibeCodingRun;
   project?: Project;
   device?: Device;
-  onPress?: () => void;
+  /** Optional press override (receives the session so callers can stay stable). */
+  onPress?: (session: VibeCodingRun) => void;
   homeFocus?: boolean;
   /** 设备离线时置灰并禁用点击/长按菜单。 */
   disabled?: boolean;
@@ -87,7 +88,7 @@ export const VibeSessionCard = React.memo<VibeSessionCardProps>(
     // defeat); `onPress` is kept as an optional override.
     const handlePress = () => {
       if (onPress) {
-        onPress();
+        onPress(session);
       } else {
         navigation.navigate('VibeCodingSession', { sessionId: session.id });
       }

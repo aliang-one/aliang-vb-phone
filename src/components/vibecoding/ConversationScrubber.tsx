@@ -4,7 +4,7 @@ import {
   Text,
   PanResponder,
   StyleSheet,
-  Dimensions,
+  useWindowDimensions,
 } from 'react-native';
 import Animated, {
   useSharedValue,
@@ -114,7 +114,17 @@ const ConversationScrubberBase: React.FC<ConversationScrubberProps> = ({
 }) => {
   const { theme, isDark } = useTheme();
   const { t } = useTranslation('vibecoding');
-  const viewportH = Dimensions.get('window').height;
+  // Live window size (reactive, unlike Dimensions.get at module load): the
+  // minimap scales with the viewport and the right-edge hit test follows
+  // rotation / iPad Split View.
+  const { height: viewportH, width: windowWidth } = useWindowDimensions();
+  const windowWidthRef = useRef(windowWidth);
+  windowWidthRef.current = windowWidth;
+  // Same ref treatment for height: the PanResponder below is created once, so
+  // loupeTopFor would otherwise clamp against the mount-time window height
+  // forever (stale after iPad rotation / Stage Manager resize).
+  const viewportHRef = useRef(viewportH);
+  viewportHRef.current = viewportH;
 
   const railRef = useRef<View>(null);
   // Rail geometry in screen coords (for mapping finger moveY → fraction).
@@ -215,7 +225,7 @@ const ConversationScrubberBase: React.FC<ConversationScrubberProps> = ({
     const centered = fingerPageY - LOUPE_HEIGHT / 2;
     const maxTop = Math.max(
       LOUPE_TOP_PAD,
-      viewportH - LOUPE_HEIGHT - LOUPE_BOTTOM_PAD,
+      viewportHRef.current - LOUPE_HEIGHT - LOUPE_BOTTOM_PAD,
     );
     return Math.min(Math.max(centered, LOUPE_TOP_PAD), maxTop);
   };
@@ -255,14 +265,12 @@ const ConversationScrubberBase: React.FC<ConversationScrubberProps> = ({
     PanResponder.create({
       onStartShouldSetPanResponder: event => {
         const pageX = event.nativeEvent.pageX;
-        const screenWidth = Dimensions.get('window').width;
-        return pageX >= screenWidth - RAIL_TOUCH_WIDTH;
+        return pageX >= windowWidthRef.current - RAIL_TOUCH_WIDTH;
       },
       onMoveShouldSetPanResponder: (_event, gesture) => {
-        const screenWidth = Dimensions.get('window').width;
         return (
           Math.abs(gesture.dx) + Math.abs(gesture.dy) > 3 &&
-          gesture.x0 >= screenWidth - RAIL_TOUCH_WIDTH
+          gesture.x0 >= windowWidthRef.current - RAIL_TOUCH_WIDTH
         );
       },
       onStartShouldSetPanResponderCapture: () => false,

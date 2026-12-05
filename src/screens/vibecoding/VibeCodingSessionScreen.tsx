@@ -26,6 +26,8 @@ import { useFocusEffect, useNavigation, useRoute } from '@react-navigation/nativ
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { RouteProp } from '@react-navigation/native';
 import { useTheme } from '../../theme/useTheme';
+import { CONTENT_MAX_WIDTH } from '../../theme/layout';
+import { useResponsiveLayout } from '../../hooks/useResponsiveLayout';
 import { CLOSE_MS as SHEET_CLOSE_MS } from '../../components/shared/BottomSheet';
 import { useTranslation } from 'react-i18next';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -220,6 +222,9 @@ export const isSendingStale = (
 // isSessionSnapshotStale + mergeVibeRunSnapshot (in-place merge → flicker-free).
 const FOCUS_AWAY_THRESHOLD_MS = 60_000;
 const AUTO_REFRESH_COOLDOWN_MS = 30_000;
+// Readable transcript width on iPad (narrower than list screens: long chat lines
+// and code blocks fatigue past ~800pt).
+const SESSION_COLUMN_MAX = 800;
 const EMPTY_ACTIVITY_EVENTS: StructuredActivityEvent[] = [];
 // 后台任务面板的空态共享引用：避免每次 memo 重建新数组引发下游比较抖动。
 const EMPTY_SUBAGENT_EVENTS: SubagentTaskEvent[] = [];
@@ -409,13 +414,56 @@ const ConversationScrubberLayer: React.FC<ConversationScrubberLayerProps> = Reac
 );
 ConversationScrubberLayer.displayName = 'ConversationScrubberLayer';
 
-export const VibeCodingSessionScreen: React.FC = () => {
+export interface VibeCodingSessionScreenProps {
+  /**
+   * Embedded (iPad two-pane) mode: the screen is mounted inside the list as a
+   * detail pane. Identity comes from props instead of route params, the back
+   * button is hidden and deletion/close is reported through `onClose`.
+   */
+  sessionId?: string;
+  embedded?: boolean;
+  onClose?: () => void;
+}
+
+export const VibeCodingSessionScreen: React.FC<VibeCodingSessionScreenProps> = ({
+  sessionId: propSessionId,
+  embedded = false,
+  onClose,
+}) => {
   const { theme, isDark } = useTheme();
   const { t } = useTranslation('vibecoding');
   const navigation = useNavigation<Navigation>();
   const route = useRoute<SessionRoute>();
+  // In a pane there is no VibeCodingSession route (useRoute resolves to the
+  // hosting tab), so params must never be read there.
+  const params = useMemo(
+    () =>
+      embedded
+        ? { sessionId: propSessionId, approvalId: undefined, draftConfig: undefined }
+        : route.params,
+    [embedded, propSessionId, route.params],
+  );
+  const goBack = embedded ? onClose : navigation.goBack;
+  // Route params still drive the ghost-param cleanup effect when stacked; a
+  // pane has none of its own.
+  const routeParamsForEffect = embedded ? undefined : route.params;
   // 输入面板停靠物理底边，padding 需让出 home indicator。
   const insets = useSafeAreaInsets();
+  // iPad: transcript and composer read as one centred column. Horizontal
+  // padding grows by the inset instead of wrapping the JSX, so every
+  // onLayout/scroll coordinate in the jump math keeps its frame of reference.
+  const { contentWidth, tier } = useResponsiveLayout();
+  const sessionColumnInset = useMemo(() => {
+    // A pane is already narrower than the readable maximum.
+    if (tier === 'compact' || embedded) {
+      return 0;
+    }
+    const columnMax = Math.min(
+      tier === 'wide' ? CONTENT_MAX_WIDTH.wide : CONTENT_MAX_WIDTH.medium,
+      SESSION_COLUMN_MAX,
+    );
+    return Math.max(0, (contentWidth - columnMax) / 2);
+  }, [contentWidth, tier, embedded]);
   // Fine-grained selectors: subscribe only to the specific session/project/
   // device/preview the user is viewing, so streaming deltas on OTHER sessions
   // don't trigger re-renders here.
@@ -424,14 +472,14 @@ export const VibeCodingSessionScreen: React.FC = () => {
   // against a local draft run (status idle — NOT running) so the chat UI shows
   // with an enabled composer + a "待开始" bubble. The first send creates the
   // real session; createdSessionId then flips to it, swapping draftRun for live.
-  const draftConfig = route.params.draftConfig;
+  const draftConfig = params.draftConfig;
   // 会话身份不再裸 useState(route.params.sessionId)：native-stack 的
   // navigate 命中栈内老实例时只合并 params 不重挂载（freezeOnBlur 还让
   // 老实例保活），裸 useState 会把界面/订阅/发消息全钉在老会话上——长按
   // new 串会话事故（2026-11-21）的根因。hook 补上 params 跟随，draft
   // 首发翻面走它的 setter，语义与原实现一致。
   const { sessionId: createdSessionId, setSessionId: setCreatedSessionId } =
-    useSessionRouteIdentity(route.params.sessionId);
+    useSessionRouteIdentity(params.sessionId);
   const isDraft = !createdSessionId && !!draftConfig;
   const draftRun = useMemo<VibeCodingRun | null>(
     () =>
@@ -1046,7 +1094,7 @@ export const VibeCodingSessionScreen: React.FC = () => {
     };
   }, []);
 
-  const focusedApprovalId = route.params.approvalId;
+  const focusedApprovalId = params.approvalId;
   // Fine-grained approval subscriptions, replacing the old global
   // `state.approvals` / `state.events` subscriptions (which re-rendered this
   // screen on ANY approval/event mutation, including other sessions'). Each of
@@ -2740,14 +2788,12 @@ export const VibeCodingSessionScreen: React.FC = () => {
     setClosedReopening(false);
     // 幽灵 params 兜底：navigate 浅合并只覆盖传入键——从只带 sessionId 的
     // 入口（通知中心/审批中心/列表/fork）命中栈内老实例时，老实例的
-    // draftConfig/approvalId 会残留，这里统一清（幂等）。
-    if (
-      route.params.approvalId !== undefined ||
-      route.params.draftConfig !== undefined
-    ) {
+    // draftConfig/approvalId 会残留，这里统一清（幂等）。嵌入式面板没有
+    // 路由参数，也就没有可清的（且不能对宿主 tab 路由 setParams）。
+    if (params.approvalId !== undefined || params.draftConfig !== undefined) {
       navigation.setParams({ approvalId: undefined, draftConfig: undefined });
     }
-  }, [createdSessionId, navigation, route.params]);
+  }, [createdSessionId, navigation, params, routeParamsForEffect]);
 
   // 发送时刻的运行中收口：锚点回合仍在跑则先 stop，轮询 runState 终态
   // （上限 ~8s；与 stop 键同一 interrupt 通道）。返回 true=可以继续撤回发送。
@@ -2951,7 +2997,7 @@ export const VibeCodingSessionScreen: React.FC = () => {
     session: session ?? undefined,
     loadAgentSessionDetail,
     setDetailError,
-    onDeleted: () => navigation.goBack(),
+    onDeleted: () => goBack?.(),
   });
 
   const renderApprovalCard = (approval: ApprovalRequest) => {
@@ -3368,7 +3414,7 @@ export const VibeCodingSessionScreen: React.FC = () => {
         <TopAppBar
           title="VibeCoding"
           subtitle="LOADING"
-          onBack={navigation.goBack}
+          onBack={goBack}
         />
         <View style={styles.loadingState}>
           {loadingDetail && <ActivityIndicator color={theme.colors.primary} />}
@@ -3530,12 +3576,14 @@ export const VibeCodingSessionScreen: React.FC = () => {
       conversationTurns[conversationTurns.length - 1]?.timestamp,
   );
 
-  return (
-    <SafeAreaWrapper>
+  const content = (
+    <>
       <TopAppBar
         title={project?.name ?? displayTitle}
         subtitle={device?.name ?? 'VIBECODING SESSION'}
-        onBack={navigation.goBack}
+        // A pane is not a stack screen: no back chevron (switching sessions in
+        // the master list replaces it).
+        onBack={embedded ? undefined : navigation.goBack}
         rightAction={
           <View style={styles.topStatusCluster}>
             {/* 状态气泡(点击开诊断侧边栏) + 来源角标图标 + 诊断入口同一水平
@@ -3605,7 +3653,10 @@ export const VibeCodingSessionScreen: React.FC = () => {
         <ScrollView
           ref={scrollViewRef}
           style={styles.scrollView}
-          contentContainerStyle={styles.content}
+          contentContainerStyle={[
+            styles.content,
+            sessionColumnInset ? { paddingHorizontal: 16 + sessionColumnInset } : null,
+          ]}
           keyboardShouldPersistTaps="handled"
           refreshControl={
             <RefreshControl
@@ -4649,6 +4700,7 @@ export const VibeCodingSessionScreen: React.FC = () => {
                 ? 'rgba(255, 255, 255, 0.06)'
                 : theme.colors.outlineVariant,
               paddingBottom: Math.max(12, insets.bottom),
+              paddingHorizontal: 20 + sessionColumnInset,
             },
           ]}
         >
@@ -4940,7 +4992,14 @@ export const VibeCodingSessionScreen: React.FC = () => {
           handleResolveApproval(target.approvalId, 'approved');
         }}
       />
-    </SafeAreaWrapper>
+    </>
+  );
+  // A pane sits inside the host screen's safe area already, so it skips the
+  // wrapper's top spacer.
+  return embedded ? (
+    <View style={styles.embeddedRoot}>{content}</View>
+  ) : (
+    <SafeAreaWrapper>{content}</SafeAreaWrapper>
   );
 };
 
@@ -5007,6 +5066,9 @@ const BackgroundTasksEntryBadge = React.memo(
 BackgroundTasksEntryBadge.displayName = 'BackgroundTasksEntryBadge';
 
 const styles = StyleSheet.create({
+  embeddedRoot: {
+    flex: 1,
+  },
   turnDeliveryLabel: {
     paddingHorizontal: 16,
     paddingVertical: 4,

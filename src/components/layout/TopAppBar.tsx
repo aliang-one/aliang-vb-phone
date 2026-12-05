@@ -3,6 +3,7 @@ import { View, Text, StyleSheet, TouchableOpacity } from 'react-native';
 import { NavigationProp, useNavigation } from '@react-navigation/native';
 import type { RootStackParamList } from '../../app/navigation/types';
 import { useTheme } from '../../theme/useTheme';
+import { ContentColumn } from './ContentColumn';
 
 interface TopAppBarProps {
   title: string;
@@ -44,7 +45,7 @@ export const TopAppBar: React.FC<TopAppBarProps> = ({
             : theme.colors.outlineVariant,
         },
       ]}>
-      <View style={styles.content}>
+      <ContentColumn style={styles.content}>
         <View style={styles.left}>
           {onBack && (
             <TouchableOpacity
@@ -96,7 +97,7 @@ export const TopAppBar: React.FC<TopAppBarProps> = ({
           </View>
         </View>
         {rightAction && <View style={styles.rightAction}>{rightAction}</View>}
-      </View>
+      </ContentColumn>
     </View>
   );
 };

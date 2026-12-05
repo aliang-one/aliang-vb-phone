@@ -18,21 +18,8 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '../../theme/useTheme';
 import { useReduceMotion } from '../../hooks/useReduceMotion';
-import { IconBadge, IconName } from '../visual/IconBadge';
-
-const tabIcons: Record<string, IconName> = {
-  Dashboard: 'home',
-  Devices: 'device',
-  VibeCoding: 'agent',
-  Account: 'user',
-};
-
-const tabLabels: Record<string, string> = {
-  Dashboard: 'HOME',
-  Devices: 'DEVICES',
-  VibeCoding: 'VIBE',
-  Account: 'ME',
-};
+import { IconBadge, type IconName } from '../visual/IconBadge';
+import { tabIcons, tabLabels, type MainTabName } from '../../app/navigation/tabMeta';
 
 // Icon pop: lively spring with a touch of overshoot
 const ICON_SPRING = { damping: 11, stiffness: 200, mass: 0.55 };
@@ -301,8 +288,8 @@ export const BottomNavBar: React.FC<BottomTabBarProps> = ({
       <View style={styles.track}>
         {state.routes.map((route, i) => {
           const isFocused = state.index === i;
-          const label = tabLabels[route.name] || route.name;
-          const icon = tabIcons[route.name] || 'home';
+          const label = tabLabels[route.name as MainTabName] ?? route.name;
+          const icon = tabIcons[route.name as MainTabName] ?? 'home';
 
           const onPress = () => {
             const event = navigation.emit({

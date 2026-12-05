@@ -66,7 +66,9 @@
     "emptySessionsQuery": "No Vibecoding sessions match \"{{query}}\". Try another keyword or clear the search.",
     "emptySessions": "No Vibecoding sessions yet. Tap NEW TASK in the top right to create one.",
     "emptyTerminalsQuery": "No terminals match \"{{query}}\". Try another keyword or clear the search.",
-    "emptyTerminals": "No active remote terminals."
+    "emptyTerminals": "No active remote terminals.",
+    "paneEmptyTitle": "No session selected",
+    "paneEmptyBody": "Pick a session from the list to read it here."
   },
   "createScreen": {
     "noDeviceTitle": "No device registered yet",

@@ -1,6 +1,5 @@
 import React, { useEffect, useState } from 'react';
 import {
-  Dimensions,
   Modal,
   Pressable,
   StyleSheet,
@@ -17,13 +16,15 @@ import Animated, {
 } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '../../theme/useTheme';
+import { useLatestWindowSize } from '../../hooks/useLatestWindowSize';
+import { useResponsiveLayout } from '../../hooks/useResponsiveLayout';
 import { IconBadge } from '../visual/IconBadge';
 import { StatusChip } from './StatusChip';
 import { useTranslation } from 'react-i18next';
 
 // Slide distance: starts fully below the viewport so the sheet is off-screen
-// before its first frame, then translates up to 0.
-const SCREEN_HEIGHT = Dimensions.get('window').height;
+// before its first frame, then translates up to 0. Read from the live window
+// (see useLatestWindowSize) so rotation / Split View keep it in sync.
 const OPEN_MS = 300;
 /** 收起动画时长。调用方若在收起后立刻做原生呈现（相机/相册），须等它走完
  *  ——否则 UIKit 会丢弃「上一个呈现还在飞」的新呈现（取景器一闪而过）。 */
@@ -68,7 +69,9 @@ export const BottomSheet: React.FC<BottomSheetProps> = ({
   const { theme, isDark } = useTheme();
   const { t } = useTranslation('common');
   const insets = useSafeAreaInsets();
-  const translateY = useSharedValue(SCREEN_HEIGHT);
+  const { hasRail } = useResponsiveLayout();
+  const windowSize = useLatestWindowSize();
+  const translateY = useSharedValue(windowSize.current.height);
   const backdropOpacity = useSharedValue(0);
   const [mounted, setMounted] = useState(open);
 
@@ -84,7 +87,7 @@ export const BottomSheet: React.FC<BottomSheetProps> = ({
       return;
     }
     if (open) {
-      translateY.value = SCREEN_HEIGHT;
+      translateY.value = windowSize.current.height;
       translateY.value = withTiming(0, {
         duration: OPEN_MS,
         easing: Easing.out(Easing.cubic),
@@ -94,14 +97,14 @@ export const BottomSheet: React.FC<BottomSheetProps> = ({
     }
     // Closing: slide back down, then unmount once it's off-screen so the
     // dismiss is animated rather than an abrupt vanish.
-    translateY.value = withTiming(SCREEN_HEIGHT, {
+    translateY.value = withTiming(windowSize.current.height, {
       duration: CLOSE_MS,
       easing: Easing.in(Easing.cubic),
     });
     backdropOpacity.value = withTiming(0, { duration: CLOSE_MS });
     const timer = setTimeout(() => setMounted(false), CLOSE_MS + 16);
     return () => clearTimeout(timer);
-  }, [mounted, open, translateY, backdropOpacity]);
+  }, [mounted, open, translateY, backdropOpacity, windowSize]);
 
   const sheetStyle = useAnimatedStyle(() => ({
     transform: [{ translateY: translateY.value }],
@@ -128,6 +131,9 @@ export const BottomSheet: React.FC<BottomSheetProps> = ({
         <Animated.View
           style={[
             styles.sheet,
+            // iPad: a bottom sheet stretched to 1000pt+ reads as a wall; keep it
+            // bottom-anchored but centred with a dialog-like width.
+            hasRail ? styles.sheetWide : null,
             { height },
             {
               backgroundColor: isDark
@@ -196,6 +202,13 @@ const styles = StyleSheet.create({
     borderTopLeftRadius: 20,
     borderTopRightRadius: 20,
     overflow: 'hidden',
+  },
+  sheetWide: {
+    alignSelf: 'center',
+    width: '100%',
+    maxWidth: 560,
+    borderRadius: 12,
+    marginBottom: 16,
   },
   grabberRow: {
     alignItems: 'center',
