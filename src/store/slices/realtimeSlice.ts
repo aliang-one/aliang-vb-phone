@@ -1,6 +1,7 @@
 import type { StateCreator } from 'zustand';
 import { platformTransport } from '../../services/platformTransport';
 import { getApiAuthToken } from '../../api/client';
+import { isSessionInvalidError } from '../../api/sessionAuth';
 import { cancelRefreshDebounce } from '../streaming';
 import { perfMark } from '../../utils/devFrameProbe';
 import { cancelAiStreamBatch } from '../aiStreamBatching';
@@ -248,7 +249,15 @@ export const createRealtimeSlice: StateCreator<ControlCenterState, [], [], Realt
         get().handleTransportEvent(transportEvent);
       }, token);
     } catch (error) {
-      console.warn('[store] Failed to initialize from server:', error);
+      // An invalidated token (401/403/authentication_required) is the expected
+      // outcome of an expired or switched account: the central handler tears the
+      // session down and routes to Login. Not an init failure worth a warning
+      // (dev LogBox would surface it); only transient server/network errors are.
+      if (isSessionInvalidError(error)) {
+        console.log('[store] Snapshot rejected: session invalid, central teardown handles it');
+      } else {
+        console.warn('[store] Failed to initialize from server:', error);
+      }
       cancelAiStreamBatch();
       cancelRefreshDebounce();
       set({

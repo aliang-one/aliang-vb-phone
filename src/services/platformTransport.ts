@@ -220,7 +220,7 @@ export type PlatformTransportEvent =
   | { type: 'terminal.created'; sessionId: string; raw: Record<string, unknown> }
   | { type: 'terminal.closed'; sessionId: string; raw: Record<string, unknown> }
   | { type: 'terminal.exit'; sessionId: string; failed: boolean; reason?: string; raw: Record<string, unknown> }
-  | { type: 'terminal.geometry_changed'; sessionId: string; cols: number; rows: number; origin: 'web' | 'phone'; deferred?: boolean; raw: Record<string, unknown> }
+  | { type: 'terminal.geometry_changed'; sessionId: string; cols: number; rows: number; origin: 'web' | 'phone' | 'agent'; deferred?: boolean; raw: Record<string, unknown> }
   | { type: 'terminal.quota.challenge'; challengeId: string; sessionId: string; seq: number; terminalName?: string; usedBytes: number; killAtBytes: number; maxBytes: number; raw: Record<string, unknown> }
   | { type: 'terminal.quota.challenge_resolved'; challengeId: string; verdict: string; raw: Record<string, unknown> }
   | { type: 'approval.requested'; approval: PlatformApprovalSnapshot; raw: Record<string, unknown> }
@@ -912,7 +912,7 @@ class PlatformTransport {
       if (
         cols !== undefined &&
         rows !== undefined &&
-        (origin === 'web' || origin === 'phone')
+        (origin === 'web' || origin === 'phone' || origin === 'agent')
       ) {
         return {
           type: 'terminal.geometry_changed',

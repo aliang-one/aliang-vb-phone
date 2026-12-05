@@ -182,7 +182,7 @@ export interface TerminalSession {
    * takes it back (emulator fit / badge tap / app foreground) via
    * `clearTerminalGeometryFollow`.
    */
-  geometryFollow?: { cols: number; rows: number; origin: 'web' | 'phone' };
+  geometryFollow?: { cols: number; rows: number; origin: 'web' | 'phone' | 'agent' };
   /**
    * 有效期窗口(server 权威,mirrors TerminalSession.expiresAt/ttlGrantedAt):
    * expiresAt = 当前窗口到期时刻,ttlGrantedAt = 窗口起点(create/renew/reopen
