@@ -32,10 +32,11 @@ describe('VibeCodingSessionScreen hooks invariant', () => {
     const guardIdx = lines.findIndex(l => /^ {2}if \(!session\) \{$/.test(l));
     expect(guardIdx).toBeGreaterThanOrEqual(0);
 
-    // 主 JSX return：守卫之后第一个两空格缩进的 `return (`。
+    // 主 JSX return：守卫之后第一个两空格缩进的 `return (`（或嵌入/全屏
+    // 双形态的 `return embedded ? (`）。
     let mainReturnIdx = -1;
     for (let i = guardIdx + 1; i < lines.length; i++) {
-      if (/^ {2}return \($/.test(lines[i])) {
+      if (/^ {2}return (\(|embedded \?)/.test(lines[i])) {
         mainReturnIdx = i;
         break;
       }

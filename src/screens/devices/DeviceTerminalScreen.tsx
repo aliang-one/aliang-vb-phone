@@ -39,6 +39,7 @@ import {
   TerminalEmulatorHandle,
 } from '../../components/terminal/TerminalEmulator';
 import { useTheme } from '../../theme/useTheme';
+import { useResponsiveLayout } from '../../hooks/useResponsiveLayout';
 import { useTranslation } from 'react-i18next';
 import { RootStackParamList } from '../../app/navigation/types';
 import {
@@ -211,6 +212,8 @@ const testIdSlug = (value: string) =>
 
 export const DeviceTerminalScreen: React.FC = () => {
   const { theme, isDark } = useTheme();
+  // iPad/wide: the console header collapses to a compact strip (see WIDE_HEADER).
+  const { isWide } = useResponsiveLayout();
   const { t } = useTranslation('devices');
   // Replay/attach copy lives in the shared `terminal` namespace (same entries
   // the emulator's ended banner uses).
@@ -353,7 +356,11 @@ export const DeviceTerminalScreen: React.FC = () => {
     ? 'rgba(0,209,255,0.12)'
     : 'rgba(0,81,174,0.08)';
   const currentDirectoryDotColor = isDark ? theme.colors.secondary : '#0051AE';
-  const keyboardForcesCollapse = keyboardInset > 0 || keyboardProxyFocused;
+  // Phone: the header folds whenever the terminal holds keyboard focus so the
+  // pty gets the height. On a wide iPad window there is plenty of room (and
+  // often no software keyboard at all), so only the user's own toggle folds it.
+  const keyboardForcesCollapse =
+    !isWide && (keyboardInset > 0 || keyboardProxyFocused);
   const topPanelCollapsed = userCollapsed || keyboardForcesCollapse;
   const keyboardLiftInset =
     keyboardInset > 0
@@ -987,22 +994,29 @@ export const DeviceTerminalScreen: React.FC = () => {
           style={[
             styles.consoleTop,
             topPanelCollapsed && styles.consoleTopCollapsed,
+            // Wide sizes only apply to the matching state: forcing the expanded
+            // minimum on a collapsed header would leave a blank band.
+            isWide && !topPanelCollapsed && WIDE_HEADER.consoleTop,
+            isWide && topPanelCollapsed && WIDE_HEADER.consoleTopCollapsed,
             {
               backgroundColor: theme.colors.surfaceContainerLowest,
               borderBottomColor: outlineColor,
             },
           ]}
         >
-            <TopStatusShape
-              fill={elevatedSurfaceColor}
-              stroke={strongOutlineColor}
-              accent={theme.colors.primary}
-              muted={mutedLineColor}
-            />
+            {!isWide ? (
+              <TopStatusShape
+                fill={elevatedSurfaceColor}
+                stroke={strongOutlineColor}
+                accent={theme.colors.primary}
+                muted={mutedLineColor}
+              />
+            ) : null}
             <View
               style={[
                 styles.consoleTopContent,
                 topPanelCollapsed && styles.consoleTopContentCollapsed,
+                isWide && WIDE_HEADER.consoleTopContent,
               ]}
             >
               <View style={styles.headerRow}>
@@ -1205,7 +1219,7 @@ export const DeviceTerminalScreen: React.FC = () => {
 
               {!topPanelCollapsed ? (
                 <View testID="terminal-top-grid" style={styles.topGrid}>
-                  <View style={styles.metaRail}>
+                  <View style={[styles.metaRail, isWide && WIDE_HEADER.metaRail]}>
                   <View
                     style={[
                       styles.metaTile,
@@ -1291,6 +1305,7 @@ export const DeviceTerminalScreen: React.FC = () => {
                 <View
                   style={[
                     styles.directoryPanel,
+                    isWide && WIDE_HEADER.directoryPanel,
                     {
                       backgroundColor: elevatedSurfaceColor,
                       borderColor: outlineColor,
@@ -1299,6 +1314,7 @@ export const DeviceTerminalScreen: React.FC = () => {
                 >
                   <ScrollView
                     testID="terminal-directory-scroll"
+                    style={isWide ? WIDE_HEADER.directoryScroll : undefined}
                     horizontal
                     keyboardShouldPersistTaps="handled"
                     snapToInterval={DIRECTORY_TILE_WIDTH + DIRECTORY_TILE_GAP}
@@ -1327,6 +1343,7 @@ export const DeviceTerminalScreen: React.FC = () => {
                           onPress={() => handleDirectorySelect(item)}
                           style={[
                             styles.folderTile,
+                            isWide && WIDE_HEADER.folderTile,
                             {
                               backgroundColor: active
                                 ? selectedDirectoryColor
@@ -1352,13 +1369,15 @@ export const DeviceTerminalScreen: React.FC = () => {
                               ]}
                             />
                           ) : null}
-                          <FolderGlyph
-                            active={active}
-                            activeFill={selectedDirectoryColor}
-                            activeStroke={theme.colors.primary}
-                            inactiveFill={subtleSurfaceColor}
-                            inactiveStroke={outlineColor}
-                          />
+                          {!isWide ? (
+                            <FolderGlyph
+                              active={active}
+                              activeFill={selectedDirectoryColor}
+                              activeStroke={theme.colors.primary}
+                              inactiveFill={subtleSurfaceColor}
+                              inactiveStroke={outlineColor}
+                            />
+                          ) : null}
                           <Text
                             numberOfLines={1}
                             style={[
@@ -1396,6 +1415,7 @@ export const DeviceTerminalScreen: React.FC = () => {
                     }
                     style={[
                       styles.directoryPathRow,
+                      isWide && WIDE_HEADER.directoryPathRow,
                       {
                         backgroundColor: recessedSurfaceColor,
                         borderColor: outlineColor,
@@ -1994,6 +2014,48 @@ export const DeviceTerminalScreen: React.FC = () => {
     </SafeAreaWrapper>
   );
 };
+
+// iPad/wide console header. The phone layout stacks a vertical metric rail
+// beside a 140pt directory panel (224pt total) which reads as a tall empty band
+// across a 1000pt+ window. Here everything sits on one strip: metrics in a row,
+// then the current path and label-only directory chips on a single line.
+const WIDE_HEADER = StyleSheet.create({
+  consoleTop: {
+    minHeight: 120,
+  },
+  // Collapsed: just the header row (38) with 9pt padding top and bottom.
+  consoleTopCollapsed: {
+    minHeight: 58,
+  },
+  consoleTopContent: {
+    gap: 10,
+  },
+  metaRail: {
+    width: 'auto',
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  directoryPanel: {
+    minHeight: 48,
+    padding: 6,
+    gap: 8,
+    flexDirection: 'row-reverse',
+    alignItems: 'center',
+    justifyContent: 'flex-start',
+  },
+  // The chips strip must be shrinkable in the row-reverse panel: Yoga default
+  // flexShrink 0 would let it claim its full content width (74pt per tile,
+  // realistically 8+ directories) and collapse the flex:1 path row to zero.
+  directoryScroll: {
+    flexShrink: 1,
+  },
+  directoryPathRow: {
+    flex: 1,
+  },
+  folderTile: {
+    height: 36,
+  },
+});
 
 const styles = StyleSheet.create({
   safeArea: {},

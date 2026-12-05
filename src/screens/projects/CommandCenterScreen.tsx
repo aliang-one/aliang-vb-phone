@@ -16,6 +16,8 @@ import { BottomTabBarHeightContext } from '@react-navigation/bottom-tabs';
 import { useTheme } from '../../theme/useTheme';
 import { SafeAreaWrapper } from '../../components/layout/SafeAreaWrapper';
 import { TopAppBar } from '../../components/layout/TopAppBar';
+import { ContentColumn } from '../../components/layout/ContentColumn';
+import { useResponsiveLayout } from '../../hooks/useResponsiveLayout';
 import { DeferredMount } from '../../components/shared/DeferredMount';
 import { GlassPanel } from '../../components/shared/GlassPanel';
 import { StatusChip } from '../../components/shared/StatusChip';
@@ -122,6 +124,9 @@ const getProjectActivityMs = (
 
 export const CommandCenterScreen: React.FC = () => {
   const [operationsOpen, setOperationsOpen] = useState(false);
+  // iPad landscape: sections flow as a two-column board (DOM order preserved,
+  // so the phone column is unchanged).
+  const { isWide } = useResponsiveLayout();
   const { t: tOperations } = useTranslation('operations');
   const activeOperations = useControlCenterStore(s => s.operations.filter(isActiveOperation).length);
   const { theme, isDark } = useTheme();
@@ -480,7 +485,7 @@ export const CommandCenterScreen: React.FC = () => {
       />
       <ScrollView
         style={styles.scrollView}
-        contentContainerStyle={[styles.content, { paddingBottom: Math.max(92, tabBarHeight + 16) }]}
+        contentContainerStyle={{ paddingBottom: Math.max(92, tabBarHeight + 16) }}
         refreshControl={
           <RefreshControl
             refreshing={refreshing}
@@ -490,6 +495,7 @@ export const CommandCenterScreen: React.FC = () => {
           />
         }
       >
+        <ContentColumn style={styles.content}>
         {connectionFailed ? (
           <ConnectionFailedCard error={lastConnectError} onRetry={handleRefresh} />
         ) : null}
@@ -506,6 +512,8 @@ export const CommandCenterScreen: React.FC = () => {
               </Text>
             </View>
           }>
+          <View style={isWide ? styles.board : null}>
+          <View style={isWide ? styles.sectionFull : null}>
           {topRealtimeKind && topRealtimeTitle ? (
           <TouchableOpacity
             activeOpacity={0.78}
@@ -553,6 +561,8 @@ export const CommandCenterScreen: React.FC = () => {
             </GlassPanel>
           </TouchableOpacity>
         ) : null}
+        </View>
+        <View style={isWide ? styles.sectionHalf : null}>
         <View style={styles.sectionHeader}>
           <Text
             style={[
@@ -685,7 +695,9 @@ export const CommandCenterScreen: React.FC = () => {
             </View>
           </GlassPanel>
         )}
+        </View>
 
+        <View style={isWide ? styles.sectionHalf : null}>
         <View style={styles.sectionHeader}>
           <Text
             style={[
@@ -808,7 +820,9 @@ export const CommandCenterScreen: React.FC = () => {
             />
           </View>
         </View>
+        </View>
 
+        <View style={isWide ? styles.sectionHalf : null}>
         <View style={styles.sectionHeader}>
           <Text
             style={[
@@ -899,7 +913,9 @@ export const CommandCenterScreen: React.FC = () => {
             </View>
           </GlassPanel>
         )}
+        </View>
 
+        <View style={isWide ? styles.sectionHalf : null}>
         <View style={styles.sectionHeader}>
           <Text
             style={[
@@ -925,7 +941,9 @@ export const CommandCenterScreen: React.FC = () => {
           totalCount={recentAgentList.totalCount}
           onPress={recentAgentList.showMore}
         />
+        </View>
 
+        <View style={isWide ? styles.sectionHalf : null}>
         <View style={styles.sectionHeader}>
           <Text
             style={[
@@ -991,7 +1009,9 @@ export const CommandCenterScreen: React.FC = () => {
           totalCount={previewList.totalCount}
           onPress={previewList.showMore}
         />
+        </View>
 
+        <View style={isWide ? styles.sectionHalf : null}>
         <View style={styles.sectionHeader}>
           <Text
             style={[
@@ -1053,7 +1073,9 @@ export const CommandCenterScreen: React.FC = () => {
           totalCount={projectList.totalCount}
           onPress={projectList.showMore}
         />
+        </View>
 
+        <View style={isWide ? styles.sectionHalf : null}>
         <View style={styles.sectionHeader}>
           <Text
             style={[
@@ -1078,7 +1100,9 @@ export const CommandCenterScreen: React.FC = () => {
           totalCount={deviceList.totalCount}
           onPress={deviceList.showMore}
         />
+        </View>
 
+        <View style={isWide ? styles.sectionHalf : null}>
         <View style={styles.sectionHeader}>
           <Text
             style={[
@@ -1090,7 +1114,10 @@ export const CommandCenterScreen: React.FC = () => {
           </Text>
         </View>
         <UsageSummaryCard summary={platformSummary} />
+        </View>
+        </View>
         </DeferredMount>
+        </ContentColumn>
       </ScrollView>
     </SafeAreaWrapper>
   );
@@ -1175,8 +1202,25 @@ const styles = StyleSheet.create({
   },
   content: {
     paddingHorizontal: 16,
-    paddingBottom: 92,
+    // No paddingBottom: the container's `Math.max(92, tabBarHeight + 16)` is
+    // authoritative; a second one here stacks (+92pt dead space on iPhone)
+    // now that styles.content rides the nested ContentColumn view.
     paddingTop: 12,
+  },
+  // iPad landscape board: sections flow row-major into two columns; DOM order
+  // is untouched so the phone column keeps its exact sequence.
+  board: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'flex-start',
+    justifyContent: 'space-between',
+    rowGap: 16,
+  },
+  sectionHalf: {
+    width: '48.6%',
+  },
+  sectionFull: {
+    width: '100%',
   },
   deferredPlaceholder: {
     paddingVertical: 64,

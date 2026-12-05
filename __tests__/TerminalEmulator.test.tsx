@@ -343,6 +343,7 @@ describe('TerminalEmulator WebView bridge', () => {
   });
 
   it('injects fit on native layout changes after ready, never before', () => {
+    jest.useFakeTimers();
     const terminalRef: React.MutableRefObject<TerminalEmulatorHandle | null> = {
       current: null,
     };
@@ -353,6 +354,9 @@ describe('TerminalEmulator WebView bridge', () => {
     // 实现上;ready 后的启动 fit 补上首次对齐。
     act(() => {
       container.props.onLayout();
+    });
+    act(() => {
+      jest.advanceTimersByTime(100);
     });
     expect(
       mockWebViewInjectJavaScript.mock.calls.some(call =>
@@ -366,14 +370,26 @@ describe('TerminalEmulator WebView bridge', () => {
         .props.onMessage(message('ready', { cols: 80, rows: 24 }));
     });
 
+    // Layout fits are debounced (continuous Split View / rotation resizes
+    // coalesce to one fit after the layout settles).
     act(() => {
       container.props.onLayout();
+      container.props.onLayout();
+    });
+    expect(
+      mockWebViewInjectJavaScript.mock.calls.some(call =>
+        String(call[0]).includes('"fit"'),
+      ),
+    ).toBe(false);
+    act(() => {
+      jest.advanceTimersByTime(100);
     });
 
-    expect(mockWebViewInjectJavaScript.mock.calls.at(-1)?.[0]).toContain(
-      "window.injectTerminalData",
+    const fitCalls = mockWebViewInjectJavaScript.mock.calls.filter(call =>
+      String(call[0]).includes('"fit"'),
     );
-    expect(mockWebViewInjectJavaScript.mock.calls.at(-1)?.[0]).toContain('"fit"');
+    expect(fitCalls).toHaveLength(1);
+    jest.useRealTimers();
   });
 });
 

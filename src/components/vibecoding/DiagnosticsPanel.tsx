@@ -1,6 +1,5 @@
 import React, { useEffect, useState } from 'react';
 import {
-  Dimensions,
   Modal,
   Pressable,
   ScrollView,
@@ -16,6 +15,7 @@ import Animated, {
   withTiming,
 } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useLatestWindowSize } from '../../hooks/useLatestWindowSize';
 import { useTranslation } from 'react-i18next';
 import { useTheme } from '../../theme/useTheme';
 import type { VibeCodingRun } from '../../data/platformModels';
@@ -26,8 +26,8 @@ import { formatContextWindow } from '../../utils/contextWindow';
 
 // 右侧滑出诊断面板：动画结构与 BottomSheet 同族（shared value + withTiming，
 // 关闭动画走完再卸载），只是轴从 translateY 换成 translateX、锚点从底部换
-// 右缘、圆角从顶部换左侧。
-const SCREEN_WIDTH = Dimensions.get('window').width;
+// 右缘、圆角从顶部换左侧。滑入距离取实时窗口宽（useLatestWindowSize）：
+// 旋转 / iPad 分屏后不会再从过期的模块级宽度滑入。
 const OPEN_MS = 300;
 const CLOSE_MS = 240;
 
@@ -63,7 +63,8 @@ export const DiagnosticsPanel: React.FC<DiagnosticsPanelProps> = ({
   const { theme, isDark } = useTheme();
   const { t } = useTranslation('vibecoding');
   const insets = useSafeAreaInsets();
-  const translateX = useSharedValue(SCREEN_WIDTH);
+  const windowSize = useLatestWindowSize();
+  const translateX = useSharedValue(windowSize.current.width);
   const backdropOpacity = useSharedValue(0);
   const [mounted, setMounted] = useState(open);
 
@@ -78,7 +79,7 @@ export const DiagnosticsPanel: React.FC<DiagnosticsPanelProps> = ({
       return;
     }
     if (open) {
-      translateX.value = SCREEN_WIDTH;
+      translateX.value = windowSize.current.width;
       translateX.value = withTiming(0, {
         duration: OPEN_MS,
         easing: Easing.out(Easing.cubic),
@@ -86,14 +87,14 @@ export const DiagnosticsPanel: React.FC<DiagnosticsPanelProps> = ({
       backdropOpacity.value = withTiming(1, { duration: OPEN_MS });
       return;
     }
-    translateX.value = withTiming(SCREEN_WIDTH, {
+    translateX.value = withTiming(windowSize.current.width, {
       duration: CLOSE_MS,
       easing: Easing.in(Easing.cubic),
     });
     backdropOpacity.value = withTiming(0, { duration: CLOSE_MS });
     const timer = setTimeout(() => setMounted(false), CLOSE_MS + 16);
     return () => clearTimeout(timer);
-  }, [mounted, open, translateX, backdropOpacity]);
+  }, [mounted, open, translateX, backdropOpacity, windowSize]);
 
   const panelStyle = useAnimatedStyle(() => ({
     transform: [{ translateX: translateX.value }],
@@ -338,6 +339,8 @@ const styles = StyleSheet.create({
   },
   panel: {
     width: '92%',
+    // iPad: a 92% inspector is ~1100pt wide; cap it like a side column.
+    maxWidth: 480,
     borderLeftWidth: StyleSheet.hairlineWidth,
     borderLeftColor: 'rgba(128,128,128,0.25)',
     borderTopLeftRadius: 20,

@@ -6,6 +6,7 @@ import { BottomTabBarHeightContext } from '@react-navigation/bottom-tabs';
 import { useTheme } from '../../theme/useTheme';
 import { SafeAreaWrapper } from '../../components/layout/SafeAreaWrapper';
 import { TopAppBar } from '../../components/layout/TopAppBar';
+import { ContentColumn } from '../../components/layout/ContentColumn';
 import { SearchBar } from '../../components/input/SearchBar';
 import { DeferredMount } from '../../components/shared/DeferredMount';
 import { GlassPanel } from '../../components/shared/GlassPanel';
@@ -101,16 +102,16 @@ export const TerminalListScreen: React.FC = () => {
           </TouchableOpacity>
         }
       />
-      <View style={styles.searchContainer}>
+      <ContentColumn style={styles.searchContainer}>
         <SearchBar
           value={search}
           onChangeText={setSearch}
           placeholder={t('list.searchPlaceholder')}
         />
-      </View>
+      </ContentColumn>
       <ScrollView
         style={styles.scrollView}
-        contentContainerStyle={[styles.content, { paddingBottom: 40 + tabBarHeight }]}
+        contentContainerStyle={{ paddingBottom: 40 + tabBarHeight }}
         refreshControl={
           <RefreshControl
             refreshing={refreshing}
@@ -119,6 +120,7 @@ export const TerminalListScreen: React.FC = () => {
             colors={[theme.colors.primary]}
           />
         }>
+        <ContentColumn style={styles.content}>
         {connectionFailed ? (
           <ConnectionFailedCard error={lastConnectError} onRetry={handleRefresh} />
         ) : null}
@@ -177,6 +179,7 @@ export const TerminalListScreen: React.FC = () => {
           </GlassPanel>
         ) : null}
         </DeferredMount>
+        </ContentColumn>
       </ScrollView>
     </SafeAreaWrapper>
   );
@@ -192,7 +195,8 @@ const styles = StyleSheet.create({
   },
   content: {
     paddingHorizontal: 16,
-    paddingBottom: 40,
+    // No paddingBottom: container owns `40 + tabBarHeight`; keeping both
+    // stacks +40pt on iPhone (ContentColumn puts this style on an inner view).
   },
   deferredPlaceholder: {
     paddingVertical: 64,

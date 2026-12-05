@@ -38,6 +38,13 @@ import { useTheme } from '../../theme/useTheme';
 import { useSessionStore } from '../../../stores/useSettingsStore';
 import { usePresenceHeartbeat } from '../../hooks/usePresenceHeartbeat';
 import { useIdleSessionDemoter } from '../../hooks/useIdleSessionDemoter';
+import { useResponsiveLayout } from '../../hooks/useResponsiveLayout';
+import { SideRail } from '../../components/layout/SideRail';
+import { navigationRef } from './navigationRef';
+import { topRouteNameOf } from './navigationUiState';
+import { useActiveTabStore } from './activeTabStore';
+import type { MainTabName } from './tabMeta';
+import type { NavigationState } from '@react-navigation/native';
 import { isSessionInvalidError } from '../../api/sessionAuth';
 import {
   FIRST_ONLINE_DEVICE_TARGET,
@@ -50,6 +57,14 @@ type DebugDeviceTerminalRoute = RouteProp<
   RootStackParamList,
   'DebugDeviceTerminalBootstrap'
 >;
+
+// Immersive full-window screens that must not share the window with the rail
+// (camera, canvas editors). Everything else keeps the rail on medium/wide.
+const RAIL_HIDDEN_ROUTES: ReadonlySet<string> = new Set([
+  'DeviceCameraScanner',
+  'Drawing',
+  'Ascii',
+]);
 
 type RootNavigatorProps = {
   debugDeviceTerminal?: DebugDeviceTerminalTarget;
@@ -176,6 +191,26 @@ export const RootNavigator = ({ debugDeviceTerminal }: RootNavigatorProps) => {
     state => state.initializeFromServer,
   );
   const syncingRef = useRef(false);
+  // iPad / wide-window shell: a side rail replaces the bottom tab bar and
+  // stays visible across pushed detail screens (see SideRail). The rail is
+  // composed through the navigator's `layout` prop so it gets the live root
+  // state without a hook (useNavigationState only works inside a navigator).
+  // The highlighted tab comes from the tab navigator itself (activeTabStore):
+  // the root state's nested snapshot goes stale when tabs switch while a
+  // detail screen is pushed on top.
+  const { hasRail } = useResponsiveLayout();
+  const activeTab = useActiveTabStore(store => store.activeTab);
+  const handleRailSelect = (tab: MainTabName) => {
+    if (!navigationRef.isReady()) {
+      return;
+    }
+    const state = navigationRef.getRootState() as NavigationState | undefined;
+    const onMainTabs = state?.routes[state.index]?.name === 'MainTabs';
+    if (activeTab === tab && onMainTabs) {
+      return;
+    }
+    navigationRef.navigate('MainTabs', { screen: tab });
+  };
   // Foreground re-sync safety net. WS has no replay buffer and React Native
   // keeps the socket "connected" across a background suspension (no onclose/
   // onopen), so a backend restart while the app was backgrounded leaves the
@@ -244,7 +279,24 @@ export const RootNavigator = ({ debugDeviceTerminal }: RootNavigatorProps) => {
   return (
     <Stack.Navigator
       screenOptions={{ headerShown: false, freezeOnBlur: true }}
-      initialRouteName={initialRouteName}>
+      initialRouteName={initialRouteName}
+      // Render prop (not a component definition): recomposes the navigator's
+      // own children with the side rail, using the live root state it receives.
+      // eslint-disable-next-line react/no-unstable-nested-components
+      layout={({ state, children }) => {
+        const showRail =
+          Boolean(token) &&
+          hasRail &&
+          !RAIL_HIDDEN_ROUTES.has(topRouteNameOf(state) ?? '');
+        return (
+          <View style={styles.shell}>
+            {showRail ? (
+              <SideRail activeTab={activeTab} onSelect={handleRailSelect} />
+            ) : null}
+            <View style={styles.shellContent}>{children}</View>
+          </View>
+        );
+      }}>
       {!token ? (
         <Stack.Screen name="Login" component={LoginScreen} />
       ) : (
@@ -288,6 +340,13 @@ export const RootNavigator = ({ debugDeviceTerminal }: RootNavigatorProps) => {
 };
 
 const styles = StyleSheet.create({
+  shell: {
+    flex: 1,
+    flexDirection: 'row',
+  },
+  shellContent: {
+    flex: 1,
+  },
   loading: {
     flex: 1,
     alignItems: 'center',

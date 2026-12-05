@@ -25,7 +25,7 @@ import { useControlCenterStore } from '../../store/controlCenterStore';
 export type TerminalFollowGeometry = {
   cols: number;
   rows: number;
-  origin: 'web' | 'phone';
+  origin: 'web' | 'phone' | 'agent';
 };
 
 interface TerminalEmulatorProps {
@@ -515,13 +515,36 @@ export const TerminalEmulator: React.FC<TerminalEmulatorProps> = ({
     ],
   );
 
+  // Continuous container resizes (iPad Split View / Stage Manager dragging,
+  // rotation) fire onLayout many times a second; coalesce to one fit after the
+  // layout settles so the pty does not take a terminal.resize per frame step.
+  const fitTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(
+    () => () => {
+      if (fitTimerRef.current) {
+        clearTimeout(fitTimerRef.current);
+      }
+    },
+    [],
+  );
+  const scheduleFit = () => {
+    if (!readyRef.current) return;
+    if (fitTimerRef.current) {
+      clearTimeout(fitTimerRef.current);
+    }
+    fitTimerRef.current = setTimeout(() => {
+      fitTimerRef.current = null;
+      injectTerminalData('fit');
+    }, 80);
+  };
+
   return (
     <View
       style={styles.container}
       onLayout={() => {
         // ready 前注入没有意义:桥侧还没装好 fit addon/测量函数,命令只会
         // 落到空实现上;ready 后的启动 fit 会补上首次对齐。
-        if (readyRef.current) injectTerminalData('fit');
+        scheduleFit();
       }}
     >
       {replayStatus === 'exited' ? (

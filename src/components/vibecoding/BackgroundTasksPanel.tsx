@@ -1,7 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
-  Dimensions,
   Modal,
   Pressable,
   ScrollView,
@@ -16,6 +15,7 @@ import Animated, {
   withTiming,
 } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useLatestWindowSize } from '../../hooks/useLatestWindowSize';
 import { useTranslation } from 'react-i18next';
 import { useTheme } from '../../theme/useTheme';
 import type { StructuredActivityEvent } from '../../data/platformModels';
@@ -25,8 +25,8 @@ import { SubagentDrawer } from './SubagentDrawer';
 // 右侧滑出「后台任务」面板：聚合本会话全部子 agent（含排队/运行/终态）的
 // 实时状态。动画结构与 DiagnosticsPanel 同族（shared value + withTiming，
 // 关闭动画走完再卸载）。行点击 → 复用 SubagentDrawer 查看单个任务的工具
-// 轨迹与结果全文——重字段按需拉取的通道已有，不在这里重复。
-const SCREEN_WIDTH = Dimensions.get('window').width;
+// 轨迹与结果全文——重字段按需拉取的通道已有，不在这里重复。滑入距离取
+// 实时窗口宽（useLatestWindowSize），旋转 / 分屏后不再从过期宽度滑入。
 const OPEN_MS = 300;
 const CLOSE_MS = 240;
 
@@ -55,7 +55,8 @@ export const BackgroundTasksPanel: React.FC<BackgroundTasksPanelProps> = ({
   const { theme, isDark } = useTheme();
   const { t } = useTranslation('vibecoding');
   const insets = useSafeAreaInsets();
-  const translateX = useSharedValue(SCREEN_WIDTH);
+  const windowSize = useLatestWindowSize();
+  const translateX = useSharedValue(windowSize.current.width);
   const backdropOpacity = useSharedValue(0);
   const [mounted, setMounted] = useState(open);
   // 行点击 → 单任务详情抽屉（task_id 存选中态，event 由 events 找回，与
@@ -73,7 +74,7 @@ export const BackgroundTasksPanel: React.FC<BackgroundTasksPanelProps> = ({
       return;
     }
     if (open) {
-      translateX.value = SCREEN_WIDTH;
+      translateX.value = windowSize.current.width;
       translateX.value = withTiming(0, {
         duration: OPEN_MS,
         easing: Easing.out(Easing.cubic),
@@ -81,14 +82,14 @@ export const BackgroundTasksPanel: React.FC<BackgroundTasksPanelProps> = ({
       backdropOpacity.value = withTiming(1, { duration: OPEN_MS });
       return;
     }
-    translateX.value = withTiming(SCREEN_WIDTH, {
+    translateX.value = withTiming(windowSize.current.width, {
       duration: CLOSE_MS,
       easing: Easing.in(Easing.cubic),
     });
     backdropOpacity.value = withTiming(0, { duration: CLOSE_MS });
     const timer = setTimeout(() => setMounted(false), CLOSE_MS + 16);
     return () => clearTimeout(timer);
-  }, [mounted, open, translateX, backdropOpacity]);
+  }, [mounted, open, translateX, backdropOpacity, windowSize]);
 
   const panelStyle = useAnimatedStyle(() => ({
     transform: [{ translateX: translateX.value }],
@@ -289,6 +290,8 @@ const styles = StyleSheet.create({
   },
   panel: {
     width: '92%',
+    // iPad: cap the side column instead of spanning ~1100pt.
+    maxWidth: 480,
     borderLeftWidth: StyleSheet.hairlineWidth,
     borderLeftColor: 'rgba(128,128,128,0.25)',
     borderTopLeftRadius: 20,

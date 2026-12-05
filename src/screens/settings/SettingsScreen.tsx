@@ -24,6 +24,7 @@ import { useTranslation } from 'react-i18next';
 import { useLocale } from '../../i18n/useLocale';
 import { SafeAreaWrapper } from '../../components/layout/SafeAreaWrapper';
 import { TopAppBar } from '../../components/layout/TopAppBar';
+import { ContentColumn } from '../../components/layout/ContentColumn';
 import { DeferredMount } from '../../components/shared/DeferredMount';
 import { GlassPanel } from '../../components/shared/GlassPanel';
 import { GlowButton } from '../../components/shared/GlowButton';
@@ -366,7 +367,8 @@ export const SettingsScreen: React.FC = () => {
   return (
     <SafeAreaWrapper>
       <TopAppBar title={t('appbar.title')} subtitle={t('appbar.subtitle')} />
-      <ScrollView style={styles.scrollView} contentContainerStyle={[styles.content, { paddingBottom: 40 + tabBarHeight }]}>
+      <ScrollView style={styles.scrollView} contentContainerStyle={{ paddingBottom: 40 + tabBarHeight }}>
+        <ContentColumn style={styles.content}>
         <View style={styles.profile}>
           {avatarUrl ? (
             <Image source={{ uri: avatarUrl }} style={styles.avatar} />
@@ -813,6 +815,7 @@ export const SettingsScreen: React.FC = () => {
             </GlassPanel>
           </>
         </DeferredMount>
+        </ContentColumn>
       </ScrollView>
     </SafeAreaWrapper>
   );
@@ -824,7 +827,8 @@ const styles = StyleSheet.create({
   },
   content: {
     paddingHorizontal: 16,
-    paddingBottom: 40,
+    // No paddingBottom: container owns `40 + tabBarHeight` (double padding
+    // otherwise stacks on iPhone via the nested ContentColumn view).
     paddingTop: 12,
   },
   profile: {
