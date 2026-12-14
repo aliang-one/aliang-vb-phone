@@ -52,6 +52,12 @@ interface ConversationScrubberProps {
    *  scroll-to-bottom button) — positioned by THIS component so callers
    *  never duplicate the rail's geometry. */
   belowRail?: React.ReactNode;
+  /**
+   * 右缘内移量(pt):整屏会话页在 iPad 上把正文收成一列时,胶囊 / 按钮槽 /
+   * 放大镜跟着内移,贴着可读列而不是窗口边沿。0(iPhone、内嵌面板)= 右缘
+   * 几何逐项不变。由 scrubberRightInsetFor 从会话列内缩推导。
+   */
+  rightInset?: number;
 }
 
 // Loupe = the rounded-rect "text message" box (role + timestamp + preview) that
@@ -72,6 +78,15 @@ const LOUPE_UNMOUNT_MS = 170;
 // share one geometry (the drag fraction's denominator). Height scales with the
 // mark count so the pitch stays compact — the fisheye wave needs close marks.
 const RAIL_TOUCH_WIDTH = 48;
+// 胶囊的基准右距与其命中带向右的溢出量:原生命中由 hitSlop 把胶囊撑到
+// 「右距 7 + 宽 16 + 左扩 20 = 43」,右扩 12 会越过胶囊右沿 12 - 7 = 5pt ——
+// JS 侧判据的右界必须留出这 5pt,否则贴右沿的有效点击会被裁掉。
+const RAIL_RIGHT = 7;
+const RAIL_HIT_SLOP_RIGHT = 12;
+const RAIL_HIT_RIGHT_OVERFLOW = RAIL_HIT_SLOP_RIGHT - RAIL_RIGHT;
+// 回到底部按钮槽(36pt 宽,居中对齐胶囊轴线)与放大镜的基准右距。
+const BELOW_RAIL_SLOT_RIGHT = -3;
+const LOUPE_RIGHT = 38;
 // Frame headroom that swallows the fisheye bulge while the finger is down:
 // the capsule stretches ±HEADROOM around its idle frame, so every magnified
 // mark stays INSIDE the border — marks and capsule render as one surface
@@ -111,6 +126,7 @@ const ConversationScrubberBase: React.FC<ConversationScrubberProps> = ({
   activeStopId,
   onCommit,
   belowRail,
+  rightInset = 0,
 }) => {
   const { theme, isDark } = useTheme();
   const { t } = useTranslation('vibecoding');
@@ -125,6 +141,22 @@ const ConversationScrubberBase: React.FC<ConversationScrubberProps> = ({
   // forever (stale after iPad rotation / Stage Manager resize).
   const viewportHRef = useRef(viewportH);
   viewportHRef.current = viewportH;
+  // 右缘内移量同样走 ref:PanResponder 只创建一次,命中判据必须读实时值。
+  const safeRightInset = Math.max(
+    0,
+    Number.isFinite(rightInset) ? rightInset : 0,
+  );
+  const rightInsetRef = useRef(safeRightInset);
+  rightInsetRef.current = safeRightInset;
+  // 命中带以「内移后的右缘」为参照,左右都有界:内移后胶囊右侧到窗口边沿
+  // 之间是 dead gutter,那里的触摸不该抢占手势。
+  const isInRailTouchBand = (x: number) => {
+    const rightEdge = windowWidthRef.current - rightInsetRef.current;
+    return (
+      x >= rightEdge - RAIL_TOUCH_WIDTH &&
+      x <= rightEdge + RAIL_HIT_RIGHT_OVERFLOW
+    );
+  };
 
   const railRef = useRef<View>(null);
   // Rail geometry in screen coords (for mapping finger moveY → fraction).
@@ -263,14 +295,18 @@ const ConversationScrubberBase: React.FC<ConversationScrubberProps> = ({
 
   const panResponder = useRef(
     PanResponder.create({
-      onStartShouldSetPanResponder: event => {
-        const pageX = event.nativeEvent.pageX;
-        return pageX >= windowWidthRef.current - RAIL_TOUCH_WIDTH;
-      },
-      onMoveShouldSetPanResponder: (_event, gesture) => {
+      onStartShouldSetPanResponder: event =>
+        isInRailTouchBand(event.nativeEvent.pageX),
+      onMoveShouldSetPanResponder: (event, gesture) => {
+        // gestureState.x0 在 onResponderGrant 之前恒为 0(RN 的 PanResponder
+        // 只在 grant 时赋值),不能当触点起点用;起点 = 当前质心 - 累计位移。
+        const startX =
+          gesture.moveX != null && gesture.dx != null
+            ? gesture.moveX - gesture.dx
+            : event.nativeEvent.pageX;
         return (
           Math.abs(gesture.dx) + Math.abs(gesture.dy) > 3 &&
-          gesture.x0 >= windowWidthRef.current - RAIL_TOUCH_WIDTH
+          isInRailTouchBand(startX)
         );
       },
       onStartShouldSetPanResponderCapture: () => false,
@@ -360,10 +396,16 @@ const ConversationScrubberBase: React.FC<ConversationScrubberProps> = ({
         // The pill is only 16px wide — hitSlop pads the touch zone (~48px wide,
         // extra head/foot room) so near-misses still land on the rail. Visuals
         // unchanged; fraction mapping clamps out-of-band presses to the ends.
-        hitSlop={{ top: 24, bottom: 36, left: 20, right: 12 }}
+        hitSlop={{
+          top: 24,
+          bottom: 36,
+          left: 20,
+          right: RAIL_HIT_SLOP_RIGHT,
+        }}
         style={[
           styles.rail,
           {
+            right: RAIL_RIGHT + safeRightInset,
             backgroundColor: isDark
               ? 'rgba(17, 20, 23, 0.7)'
               : 'rgba(255, 255, 255, 0.78)',
@@ -436,9 +478,11 @@ const ConversationScrubberBase: React.FC<ConversationScrubberProps> = ({
       {belowRail ? (
         <View
           pointerEvents="box-none"
+          testID="scrubber-below-rail-slot"
           style={[
             styles.belowRailSlot,
             {
+              right: BELOW_RAIL_SLOT_RIGHT + safeRightInset,
               top:
                 RAIL_TOP +
                 railHeightFor(collapsedMarks.length) +
@@ -455,9 +499,11 @@ const ConversationScrubberBase: React.FC<ConversationScrubberProps> = ({
       {loupeShown && (
         <Animated.View
           pointerEvents="none"
+          testID="scrubber-loupe"
           style={[
             styles.loupe,
             {
+              right: LOUPE_RIGHT + safeRightInset,
               width: LOUPE_WIDTH,
               backgroundColor: theme.colors.surface,
               borderColor: theme.colors.outlineVariant,
@@ -530,7 +576,7 @@ const styles = StyleSheet.create({
   },
   rail: {
     position: 'absolute',
-    right: 7,
+    right: RAIL_RIGHT,
     top: RAIL_TOP,
     width: 16,
     // Height is driven by railFrameStyle (band + fisheye headroom while
@@ -544,7 +590,7 @@ const styles = StyleSheet.create({
   // right edge → right = 15 - width/2).
   belowRailSlot: {
     position: 'absolute',
-    right: -3,
+    right: BELOW_RAIL_SLOT_RIGHT,
     width: 36,
     alignItems: 'center',
   },
@@ -566,7 +612,7 @@ const styles = StyleSheet.create({
   // keep overflow visible (else it's cropped on Android).
   loupe: {
     position: 'absolute',
-    right: 38,
+    right: LOUPE_RIGHT,
     top: 0,
     borderWidth: 1,
     borderRadius: 14,

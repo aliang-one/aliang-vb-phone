@@ -240,6 +240,34 @@ export const railHeightFor = (markCount: number): number => {
   return Math.min(RAIL_MAX_HEIGHT, Math.max(RAIL_MIN_HEIGHT, raw));
 };
 
+/**
+ * 进度条右缘内移量(由会话列内缩 sessionColumnInset 推导)。
+ *
+ * 整屏打开的会话页在 iPad 上把正文/输入区收成一列,内缩 S = 列外左右留白。
+ * 进度条不照搬 S,而是:
+ *  - 只内移「超出净空」的部分(R = S - SCRUBBER_COLUMN_CLEARANCE)。胶囊命中带
+ *    最远触及 43 + R(hitSlop.left 20 + 胶囊宽 16 + 右距 7),正文内容缘在
+ *    16 + S;R ≤ S - 28 保证命中带(以及 36pt 宽的回到底部按钮槽,触及 33 + R)
+ *    永不压到消息内容上。于是 iPhone、内嵌面板、竖屏 iPad(S ≤ 13)都是 0,
+ *    右缘几何逐项不变。
+ *  - 封顶 SCRUBBER_RIGHT_INSET_MAX:13" 横屏 S = 239,照搬会把胶囊推离右框
+ *    ~52mm(拇指够不着,也失去「贴边小地图」的可发现性)。
+ * 非有限输入按 0 处理。
+ */
+export const SCRUBBER_COLUMN_CLEARANCE = 28;
+export const SCRUBBER_RIGHT_INSET_MAX = 80;
+export const scrubberRightInsetFor = (
+  sessionColumnInset: number,
+): number => {
+  if (!Number.isFinite(sessionColumnInset)) {
+    return 0;
+  }
+  return Math.min(
+    SCRUBBER_RIGHT_INSET_MAX,
+    Math.max(0, sessionColumnInset - SCRUBBER_COLUMN_CLEARANCE),
+  );
+};
+
 export interface RailMarkVisual {
   /** Vertical center of the mark, as % of the rail height. */
   topPct: number;
