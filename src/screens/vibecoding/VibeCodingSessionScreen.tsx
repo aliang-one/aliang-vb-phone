@@ -112,6 +112,7 @@ import {
 import {
   deriveTurnScrubberStops,
   sampleRailIndices,
+  scrubberRightInsetFor,
 } from '../../utils/conversationScrubber';
 import {
 } from '../../utils/conversationTurns';
@@ -301,6 +302,8 @@ interface ConversationScrubberLayerProps {
   registerScrollY: (fn: (y: number) => void) => () => void;
   /** Rendered just below the locator rail (scroll-to-bottom button). */
   belowRail?: React.ReactNode;
+  /** 进度条右缘内移量(pt),透传给 ConversationScrubber;0 = 贴窗口右缘。 */
+  rightInset?: number;
 }
 
 // 20 marks keeps the idle silhouette dense while stretching the pill to
@@ -317,7 +320,7 @@ const JUMP_LAYOUT_TIMEOUT_MS = 3000;
 // the entire screen — only this small overlay layer. messageLayouts is passed in
 // (it stays screen-level: low-frequency onLayout, shared with preserveFocus).
 const ConversationScrubberLayer: React.FC<ConversationScrubberLayerProps> = React.memo(
-  ({ conversationTurns, visibleTurns, messageLayouts, conversationTop, viewportHeight, onCommit, registerScrollY, belowRail }) => {
+  ({ conversationTurns, visibleTurns, messageLayouts, conversationTop, viewportHeight, onCommit, registerScrollY, belowRail, rightInset = 0 }) => {
     const [scrollY, setScrollY] = useState(0);
     useEffect(() => registerScrollY(setScrollY), [registerScrollY]);
 
@@ -408,6 +411,7 @@ const ConversationScrubberLayer: React.FC<ConversationScrubberLayerProps> = Reac
         activeStopId={activeRailTurnId}
         onCommit={onCommit}
         belowRail={belowRail}
+        rightInset={rightInset}
       />
     );
   },
@@ -3409,12 +3413,15 @@ export const VibeCodingSessionScreen: React.FC<VibeCodingSessionScreenProps> = (
   );
 
   if (!session) {
-    return (
-      <SafeAreaWrapper>
+    // 与下方已加载分支同一套外壳规则:嵌入式面板在宿主屏的安全区内、也不是
+    // 栈屏幕——既不包 SafeAreaWrapper(否则面板顶上多出一截 insets.top 空白),
+    // 也不带返回键(否则加载态先闪出一个带箭头的第二层标题栏,加载完才换掉)。
+    const loading = (
+      <>
         <TopAppBar
           title="VibeCoding"
           subtitle="LOADING"
-          onBack={goBack}
+          onBack={embedded ? undefined : navigation.goBack}
         />
         <View style={styles.loadingState}>
           {loadingDetail && <ActivityIndicator color={theme.colors.primary} />}
@@ -3449,7 +3456,12 @@ export const VibeCodingSessionScreen: React.FC<VibeCodingSessionScreenProps> = (
             </TouchableOpacity>
           ) : null}
         </View>
-      </SafeAreaWrapper>
+      </>
+    );
+    return embedded ? (
+      <View style={styles.embeddedRoot}>{loading}</View>
+    ) : (
+      <SafeAreaWrapper>{loading}</SafeAreaWrapper>
     );
   }
 
@@ -4687,6 +4699,9 @@ export const VibeCodingSessionScreen: React.FC<VibeCodingSessionScreenProps> = (
           onCommit={handleScrubberCommit}
           registerScrollY={registerScrollY}
           belowRail={scrollToBottomFab}
+          // iPad 上正文收成一列时,进度条跟着内移(有界,见 scrubberRightInsetFor),
+          // 不再孤悬在离消息列 200+pt 的窗口边沿。基本类型,只在改窗时变化。
+          rightInset={scrubberRightInsetFor(sessionColumnInset)}
         />
 
         <View

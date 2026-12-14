@@ -9,6 +9,7 @@ import {
   sampleRailIndices,
   markPositionForStop,
   tickScale,
+  scrubberRightInsetFor,
 } from '../src/utils/conversationScrubber';
 import { buildDisplayTranscript } from '../src/utils/agentTranscript';
 import { buildConversationTurns } from '../src/utils/conversationTurns';
@@ -468,5 +469,36 @@ describe('conversationScrubber', () => {
       expect(peak.width).toBeCloseTo(9);
       expect(base.width).toBeCloseTo(3);
     });
+  });
+});
+
+describe('scrubberRightInsetFor(会话列内缩 → 进度条右缘内移量)', () => {
+  // iPhone、内嵌面板、以及 gutter 很窄的竖屏 iPad:不内移,保持右缘几何逐项不变。
+  it.each([
+    ['iPhone(内缩 0)', 0],
+    ['iPad mini 竖屏(内缩 0)', 0],
+    ['iPad Air 11" 竖屏(内缩 6)', 6],
+    ['iPad Pro 11" 竖屏(内缩 13)', 13],
+    ['恰好等于净空(内缩 28)', 28],
+    ['负数', -10],
+  ])('%s → 0', (_label, inset) => {
+    expect(scrubberRightInsetFor(inset)).toBe(0);
+  });
+
+  it('gutter 够宽时只内移「超出净空」的部分:触摸带不越过正文内容缘', () => {
+    // 正文内容缘在距右缘 16 + S 处;触摸带最远触及 43 + R。R = S - 28 时
+    // 触及 15 + S,恒在内容缘之外。
+    expect(scrubberRightInsetFor(60)).toBe(32);
+  });
+
+  it('大屏封顶 80pt:胶囊不离右框太远(拇指可达、边缘可发现性)', () => {
+    expect(scrubberRightInsetFor(108)).toBe(80); // 12.9" 竖屏
+    expect(scrubberRightInsetFor(146)).toBe(80); // 11" 横屏
+    expect(scrubberRightInsetFor(239)).toBe(80); // 13" 横屏
+  });
+
+  it('非有限输入按 0 处理', () => {
+    expect(scrubberRightInsetFor(Number.NaN)).toBe(0);
+    expect(scrubberRightInsetFor(Number.POSITIVE_INFINITY)).toBe(0);
   });
 });
