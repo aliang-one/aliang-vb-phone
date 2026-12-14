@@ -588,7 +588,8 @@
     "notice": {
       "resumeMissing": "原生会话不存在，已按新会话继续",
       "historyRestoreFailed": "历史恢复失败，已按空会话继续",
-      "forkFallbackFresh": "原会话被占用，已按复制历史开启新对话继续"
+      "forkFallbackFresh": "原会话被占用，已按复制历史开启新对话继续",
+      "tuiWaitingInTerminal": "终端会话正在等你处理（审批或提问），请到该终端继续"
     },
     "offline": {
       "title": "设备离线 · 只读模式",

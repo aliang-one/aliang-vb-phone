@@ -588,7 +588,8 @@
     "notice": {
       "resumeMissing": "Native session not found; continuing as a new conversation",
       "historyRestoreFailed": "Failed to restore history; continuing with an empty conversation",
-      "forkFallbackFresh": "Native thread busy; fork unavailable, continuing with a copied-history new conversation"
+      "forkFallbackFresh": "Native thread busy; fork unavailable, continuing with a copied-history new conversation",
+      "tuiWaitingInTerminal": "The terminal session is waiting for you (an approval or a question). Handle it in that terminal to continue."
     },
     "offline": {
       "title": "Device offline · read-only",

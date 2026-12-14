@@ -19,4 +19,13 @@ describe('mapAiRunNotice', () => {
   it('未知 code 返回 null（前向兼容）', () => {
     expect(mapAiRunNotice('some_future_code')).toBeNull();
   });
+
+  // SYNC-12：TUI 在终端里等人（审批 / 提问 / 确认框）。旧 App 上这个 code 被丢弃，
+  // 用户对着「运行中」的回合干等——映射与文案必须在。
+  it('tui_waiting_in_terminal 映射到终端等待文案', () => {
+    expect(mapAiRunNotice('tui_waiting_in_terminal')).toMatchObject({
+      code: 'tui_waiting_in_terminal',
+      textKey: 'session.notice.tuiWaitingInTerminal',
+    });
+  });
 });
