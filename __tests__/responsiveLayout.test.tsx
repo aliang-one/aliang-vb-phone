@@ -3,6 +3,7 @@ import ReactTestRenderer, { act } from 'react-test-renderer';
 import { Dimensions, Text, TouchableOpacity } from 'react-native';
 import { tierForWidth, RAIL_WIDTH, LAYOUT_BREAKPOINTS } from '../src/theme/layout';
 import { useResponsiveLayout } from '../src/hooks/useResponsiveLayout';
+import { useLatestWindowSize } from '../src/hooks/useLatestWindowSize';
 import { topRouteNameOf } from '../src/app/navigation/navigationUiState';
 import { SideRail } from '../src/components/layout/SideRail';
 import { ThemeContext } from '../src/theme/ThemeContext';
@@ -53,6 +54,36 @@ describe('responsive layout tiers', () => {
   });
 });
 
+// Dimensions.set 改写模块级全局(省略 screen 时会一并覆盖 screen):模块加载
+// 时先快照,卸载渲染器后再还原,避免分档泄漏到同文件的其它用例。
+const INITIAL_DIMS = {
+  window: Dimensions.get('window'),
+  screen: Dimensions.get('screen'),
+};
+const setWindow = (width: number, height = 800) => {
+  act(() => {
+    Dimensions.set({
+      window: { width, height, scale: 2, fontScale: 1 },
+      screen: { width, height, scale: 2, fontScale: 1 },
+    });
+  });
+};
+const renderers: ReactTestRenderer.ReactTestRenderer[] = [];
+const renderProbe = (element: React.ReactElement) => {
+  act(() => {
+    renderers.push(ReactTestRenderer.create(element));
+  });
+};
+
+afterEach(() => {
+  act(() => {
+    renderers.splice(0).forEach(renderer => renderer.unmount());
+  });
+  act(() => {
+    Dimensions.set(INITIAL_DIMS);
+  });
+});
+
 describe('useResponsiveLayout contract', () => {
   const probe = () => {
     let latest!: ReturnType<typeof useResponsiveLayout>;
@@ -60,16 +91,8 @@ describe('useResponsiveLayout contract', () => {
       latest = useResponsiveLayout();
       return null;
     };
-    act(() => {
-      ReactTestRenderer.create(<Probe />);
-    });
+    renderProbe(<Probe />);
     return latest;
-  };
-
-  const setWindow = (width: number, height = 800) => {
-    act(() => {
-      Dimensions.set({ window: { width, height, scale: 2, fontScale: 1 } });
-    });
   };
 
   it('keeps the compact phone shell: no rail, content width equals window width', () => {
@@ -96,6 +119,28 @@ describe('useResponsiveLayout contract', () => {
     expect(layout.isWide).toBe(true);
     expect(layout.contentWidth).toBe(1366 - RAIL_WIDTH);
     expect(layout.columnInset).toBe((1366 - RAIL_WIDTH - 960) / 2);
+  });
+});
+
+describe('useLatestWindowSize', () => {
+  it('返回同一个 ref 对象,内容跟随实时窗宽(滑入面板据此按旋转后的行程起动画)', () => {
+    let latest!: { current: { width: number; height: number } };
+    let renders = 0;
+    const Probe = () => {
+      renders += 1;
+      latest = useLatestWindowSize();
+      return null;
+    };
+    setWindow(820, 1180);
+    renderProbe(<Probe />);
+    const ref = latest;
+    expect(ref.current).toEqual({ width: 820, height: 1180 });
+
+    setWindow(1180, 820);
+    expect(latest).toBe(ref);
+    expect(ref.current).toEqual({ width: 1180, height: 820 });
+    // 只因窗宽变化重渲染了一次;ref 身份不变,不需要进依赖数组。
+    expect(renders).toBe(2);
   });
 });
 
