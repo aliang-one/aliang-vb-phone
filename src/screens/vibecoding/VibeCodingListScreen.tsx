@@ -1199,6 +1199,8 @@ export const VibeCodingListScreen: React.FC = () => {
                       key={session.id}
                       session={session}
                       onPress={twoPane ? handleOpenSession : undefined}
+                      // 只有双栏档位有「正在显示的会话」;窄档恒为 false。
+                      selected={twoPane && paneSessionId === session.id}
                       disabled={isDeviceStatusOffline(
                         deviceStatusIndex.get(session.deviceId),
                       )}

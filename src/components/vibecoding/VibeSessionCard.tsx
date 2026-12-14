@@ -59,7 +59,20 @@ interface VibeSessionCardProps {
   homeFocus?: boolean;
   /** 设备离线时置灰并禁用点击/长按菜单。 */
   disabled?: boolean;
+  /**
+   * 双栏(iPad 横屏)主列表:该会话正显示在右侧详情面板。只有 wide 档的列表
+   * 会传 true;其余调用方不传,卡片与适配前一致。
+   */
+  selected?: boolean;
 }
+
+// 选中态:主题色描边 + 淡底色(与 SideRail 聚焦项同一套视觉语言)。GlassPanel
+// 把调用方 style 排在自己的描边/底色之后,所以这里能覆盖;描边宽度不变,
+// 选中与否卡片尺寸一致,不产生布局跳动。
+const selectedCardStyle = (primary: string) => ({
+  borderColor: primary,
+  backgroundColor: `${primary}1A`,
+});
 
 export const VibeSessionCard = React.memo<VibeSessionCardProps>(
   ({
@@ -69,6 +82,7 @@ export const VibeSessionCard = React.memo<VibeSessionCardProps>(
     onPress,
     homeFocus = false,
     disabled = false,
+    selected = false,
   }) => {
     const { theme, isDark } = useTheme();
     const { t } = useTranslation('vibecoding');
@@ -416,11 +430,16 @@ export const VibeSessionCard = React.memo<VibeSessionCardProps>(
           delayLongPress={360}
           activeOpacity={0.75}
           disabled={disabled}
+          accessibilityState={selected ? { selected: true } : undefined}
           style={{ opacity: disabled ? 0.5 : 1 }}
         >
           <GlassPanel
             glowColor={phaseGlow(phase)}
-            style={[styles.card, homeFocus ? styles.homeCard : null]}
+            style={[
+              styles.card,
+              homeFocus ? styles.homeCard : null,
+              selected ? selectedCardStyle(theme.colors.primary) : null,
+            ]}
           >
             <View style={styles.header}>
               <Animated.View
@@ -892,7 +911,11 @@ export const VibeSessionCard = React.memo<VibeSessionCardProps>(
     prev.project === next.project &&
     prev.device === next.device &&
     prev.homeFocus === next.homeFocus &&
-    prev.disabled === next.disabled,
+    prev.disabled === next.disabled &&
+    prev.selected === next.selected &&
+    // 列表从宽档缩回窄档时 onPress 由 handleOpenSession 变回 undefined;
+    // 不比较的话未重渲染的卡片会残留宽档 handler(点击被吞成设置面板 id)。
+    prev.onPress === next.onPress,
 );
 
 const styles = StyleSheet.create({
