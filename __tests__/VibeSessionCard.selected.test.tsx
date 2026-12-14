@@ -18,6 +18,7 @@ import { useControlCenterStore } from '../src/store/controlCenterStore';
 import type { VibeCodingRun } from '../src/data/platformModels';
 import { ThemeContext } from '../src/theme/ThemeContext';
 import { utilityMinimalist } from '../src/theme/themes/utilityMinimalist';
+import { darkTheme } from '../src/theme/themes/darkTheme';
 import { __setMockReduceMotion } from '../src/hooks/useReduceMotion';
 
 // 阻断 useReduceMotion 的异步原生查询(它在测试外 resolve 会触发 act 警告)。
@@ -33,6 +34,12 @@ jest.mock('@react-navigation/native', () => ({
 
 const theme = utilityMinimalist;
 // 模块级常量:context value 引用稳定,memo 才不会被 context 变更绕过。
+const darkThemeValue = {
+  theme: darkTheme,
+  mode: 'dark' as const,
+  setMode: jest.fn(),
+  isDark: true,
+};
 const themeValue = {
   theme,
   mode: 'light' as const,
@@ -85,10 +92,13 @@ describe('VibeSessionCard 选中态(双栏详情面板)', () => {
     renderer = undefined;
   });
 
-  const renderCard = (selected?: boolean) => {
+  const renderCard = (
+    selected?: boolean,
+    value: React.ContextType<typeof ThemeContext> = themeValue,
+  ) => {
     act(() => {
       renderer = ReactTestRenderer.create(
-        <ThemeContext.Provider value={themeValue}>
+        <ThemeContext.Provider value={value}>
           <VibeSessionCard session={run} selected={selected} />
         </ThemeContext.Provider>,
       );
@@ -133,6 +143,22 @@ describe('VibeSessionCard 选中态(双栏详情面板)', () => {
     // 描边宽度不变 → 选中与否卡片尺寸一致,不产生布局跳动。
     expect(style.borderWidth).toBe(1);
     expect(a11yState(renderer!)).toEqual({ selected: true });
+  });
+
+  it('深色主题下底色加浓:暗底上 10% 的主题色几乎看不出,选中不能只靠 1pt 描边', () => {
+    // 未选中时 GlassPanel 的深色填充是 4% 白;选中色若仍用 10% 主题色,合成的
+    // 结果与它亮度几乎相等(每通道只差几个色阶),选中态就只剩一圈细描边。
+    renderCard(false, darkThemeValue);
+    expect(panelStyle(renderer!).backgroundColor).toBe(
+      'rgba(255, 255, 255, 0.04)',
+    );
+    act(() => {
+      renderer!.unmount();
+    });
+
+    const style = panelStyle(renderCard(true, darkThemeValue));
+    expect(style.borderColor).toBe(darkTheme.colors.primary);
+    expect(style.backgroundColor).toBe(`${darkTheme.colors.primary}3D`);
   });
 
   it('同一个 session 引用下翻转 selected 会穿过自定义 memo 比较器重渲染', () => {

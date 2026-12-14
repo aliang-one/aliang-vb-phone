@@ -181,6 +181,8 @@ describe('VibeCodingSessionScreen → 进度条右缘内移接线', () => {
 
   const receivedInsets = () =>
     new Set(mockScrubberProps.map(props => props.rightInset));
+  const lastInset = () =>
+    mockScrubberProps[mockScrubberProps.length - 1]?.rightInset;
 
   it('13" 横屏整屏打开:正文列内缩 239,进度条内移封顶 80', async () => {
     setWindow(1366, 1024);
@@ -200,6 +202,18 @@ describe('VibeCodingSessionScreen → 进度条右缘内移接线', () => {
     setWindow(390, 844);
     await renderScreen(false);
     expect(receivedInsets()).toEqual(new Set([0]));
+  });
+
+  it('挂载期间旋转:横屏 → 竖屏 → 横屏,内移量 80 → 0 → 80 实时跟随', async () => {
+    setWindow(1366, 1024);
+    await renderScreen(false);
+    expect(lastInset()).toBe(80);
+
+    setWindow(820, 1180);
+    expect(lastInset()).toBe(0);
+
+    setWindow(1366, 1024);
+    expect(lastInset()).toBe(80);
   });
 
   it('内嵌面板(双栏详情):面板本身已窄,内移 0', async () => {

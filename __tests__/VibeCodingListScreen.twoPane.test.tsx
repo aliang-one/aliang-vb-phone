@@ -7,9 +7,10 @@
  * 主列表 + 内嵌会话详情面板。
  *
  * 双栏选中契约:点开的会话卡片 selected=true 且详情面板挂载;面板 onClose 清空;
- * 从宽档缩到窄档时面板卸载、全部卡片取消选中,并且卡片的 onPress 必须回到
- * undefined(默认导航)——卡片是自定义 memo 比较器,onPress/selected 不进
- * 比较器就会残留宽档的 handler。
+ * 从宽档缩到窄档时面板卸载、全部卡片取消选中,并且列表改传给卡片的 onPress
+ * 回到 undefined(默认导航)。卡片在本文件里是 mock,这里证明的是 prop 接线;
+ * 「自定义 memo 比较器若不比较 onPress/selected 就会残留宽档的 handler」由
+ * VibeSessionCard.selected.test.tsx 用真实卡片证明。
  */
 import React from 'react';
 import ReactTestRenderer, { act } from 'react-test-renderer';
@@ -273,7 +274,9 @@ describe('VibeCodingListScreen tiers / two-pane selection', () => {
     expect(panes()).toHaveLength(0);
     cards().forEach(node => {
       expect(node.props.selected).toBe(false);
-      // 残留的宽档 handler 会把点击吞成「设置 paneSessionId」而没有任何可见反馈。
+      // 列表此时改传 undefined(默认导航)。卡片在这里是 mock,本用例只证明
+      // prop 接线;「比较器不比较 onPress 就会残留旧 handler」由卡片级测试
+      // VibeSessionCard.selected.test.tsx 用真实的 memo 证明。
       expect(node.props.onPress).toBeUndefined();
     });
   });

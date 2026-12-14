@@ -311,13 +311,20 @@ const ConversationScrubberBase: React.FC<ConversationScrubberProps> = ({
       },
       onStartShouldSetPanResponderCapture: () => false,
       onMoveShouldSetPanResponderCapture: () => false,
-      onPanResponderGrant: (_evt, gesture) => {
+      onPanResponderGrant: (event, gesture) => {
+        // gesture.moveY 在首个 move 事件之前恒为 0(RN 只在 move 时赋值),而
+        // Fabric 上 measure 的回调是同步执行的——若读它,任何手指不漂移的点击
+        // 都会被解码成比例 0(= 第一个停靠点)。按下位置取事件自带的 pageY。
+        const pressY =
+          typeof event.nativeEvent.pageY === 'number'
+            ? event.nativeEvent.pageY
+            : gesture.moveY;
         // Capture geometry up front. This gesture-time measure always applies
         // (force) — it carries the freshest finger coordinates and self-heals
         // any earlier poisoned decode.
         railRef.current?.measure((_x, _y, _w, h, _pageX, pageY) => {
           railGeom.current = { pageY, height: h, pageYMeasured: true };
-          const fraction = fractionFromMoveY(gesture.moveY);
+          const fraction = fractionFromMoveY(pressY);
           if (fraction === null) return;
           setDragFraction(fraction);
           // Prime the initial focus so a tap-without-move still commits the
@@ -326,7 +333,7 @@ const ConversationScrubberBase: React.FC<ConversationScrubberProps> = ({
           // read as a single continuous gesture from the first frame.
           const stop = pickStopAtFraction(stopsRef.current, fraction);
           setDrag(stop?.id);
-          showLoupe(gesture.moveY);
+          showLoupe(pressY);
         });
       },
       onPanResponderMove: (_evt, gesture) => {
@@ -342,11 +349,16 @@ const ConversationScrubberBase: React.FC<ConversationScrubberProps> = ({
           setDrag(stop?.id);
         }
       },
-      onPanResponderRelease: (_evt, gesture) => {
+      onPanResponderRelease: (event, gesture) => {
         // A tap (no slide) commits the primed spot; a slide commits the last.
         // With no measured geometry (and nothing primed) there is no honest
         // position to commit — skip rather than jump to the wrong stop.
-        const fraction = fractionFromMoveY(gesture.moveY);
+        // 松开位置同样优先取事件的 pageY(理由见 grant:moveY 在无 move 时为 0)。
+        const releaseY =
+          typeof event.nativeEvent.pageY === 'number'
+            ? event.nativeEvent.pageY
+            : gesture.moveY;
+        const fraction = fractionFromMoveY(releaseY);
         const id =
           dragStopIdRef.current ??
           (fraction === null

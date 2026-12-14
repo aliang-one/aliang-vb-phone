@@ -167,21 +167,18 @@ describe('SideRail', () => {
   // SafeAreaProvider is needed here. Create inside act() like the other
   // renderer tests so the initial render flushes synchronously.
   const render = (activeTab: 'Dashboard' | 'Devices' | 'VibeCoding' | 'Account' | null) => {
-    let tree!: ReactTestRenderer.ReactTestRenderer;
-    act(() => {
-      tree = ReactTestRenderer.create(
-        <ThemeContext.Provider
-          value={{
-            theme: utilityMinimalist,
-            mode: 'light',
-            setMode: jest.fn(),
-            isDark: false,
-          }}>
-          <SideRail activeTab={activeTab} onSelect={() => {}} />
-        </ThemeContext.Provider>,
-      );
-    });
-    return tree;
+    renderProbe(
+      <ThemeContext.Provider
+        value={{
+          theme: utilityMinimalist,
+          mode: 'light',
+          setMode: jest.fn(),
+          isDark: false,
+        }}>
+        <SideRail activeTab={activeTab} onSelect={() => {}} />
+      </ThemeContext.Provider>,
+    );
+    return renderers[renderers.length - 1];
   };
 
   it('marks exactly the active tab as selected', () => {

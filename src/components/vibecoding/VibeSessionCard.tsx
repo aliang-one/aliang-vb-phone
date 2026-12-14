@@ -69,9 +69,11 @@ interface VibeSessionCardProps {
 // 选中态:主题色描边 + 淡底色(与 SideRail 聚焦项同一套视觉语言)。GlassPanel
 // 把调用方 style 排在自己的描边/底色之后,所以这里能覆盖;描边宽度不变,
 // 选中与否卡片尺寸一致,不产生布局跳动。
-const selectedCardStyle = (primary: string) => ({
+// 底色浓度随主题走:浅色下 10% 已足够;深色下未选中填充是 4% 白,10% 主题色
+// 合成出来亮度几乎不变(每通道只差几个色阶),选中态会只剩一圈细描边——加浓到 24%。
+const selectedCardStyle = (primary: string, isDark: boolean) => ({
   borderColor: primary,
-  backgroundColor: `${primary}1A`,
+  backgroundColor: `${primary}${isDark ? '3D' : '1A'}`,
 });
 
 export const VibeSessionCard = React.memo<VibeSessionCardProps>(
@@ -438,7 +440,7 @@ export const VibeSessionCard = React.memo<VibeSessionCardProps>(
             style={[
               styles.card,
               homeFocus ? styles.homeCard : null,
-              selected ? selectedCardStyle(theme.colors.primary) : null,
+              selected ? selectedCardStyle(theme.colors.primary, isDark) : null,
             ]}
           >
             <View style={styles.header}>

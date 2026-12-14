@@ -131,13 +131,21 @@ describe('ContentColumn 分档行为', () => {
 });
 
 describe('ScrollView 内的 ContentColumn 不得自带底部内边距(2026-12-05 P1 回归锚)', () => {
-  const SCREENS = [
-    'src/screens/settings/SettingsScreen.tsx',
-    'src/screens/projects/CommandCenterScreen.tsx',
-    'src/screens/terminals/TerminalListScreen.tsx',
-    'src/screens/vibecoding/VibeCodingListScreen.tsx',
-    'src/screens/auth/LoginScreen.tsx',
-  ];
+  // 清单自动发现(src/screens 下所有用到 ContentColumn 的屏),不靠手工维护——
+  // 新增的屏自动纳入契约。
+  const REPO_ROOT = path.resolve(__dirname, '..');
+  const listScreens = (dir: string): string[] =>
+    fs.readdirSync(dir, { withFileTypes: true }).flatMap(entry =>
+      entry.isDirectory()
+        ? listScreens(path.join(dir, entry.name))
+        : entry.name.endsWith('.tsx')
+          ? [path.join(dir, entry.name)]
+          : [],
+    );
+  const SCREENS = listScreens(path.join(REPO_ROOT, 'src', 'screens'))
+    .filter(file => fs.readFileSync(file, 'utf8').includes('<ContentColumn'))
+    .map(file => path.relative(REPO_ROOT, file))
+    .sort();
 
   /** 去掉块注释与行注释(保留 'https://…' 这类冒号前缀的 //)。 */
   const stripComments = (source: string): string =>
@@ -178,36 +186,30 @@ describe('ScrollView 内的 ContentColumn 不得自带底部内边距(2026-12-05
 
   // JSX 起始标签:<ScrollView 后面只能是空白、'/' 或 '>',且 '<' 前面只能是
   // 空白、行首或 '('——排除 useRef<ScrollView>(null) 这类泛型参数里的同形文本。
-  const SCROLL_VIEW_OPEN = /(?<=^|[\s(])<ScrollView(?=[\s/>])/gm;
+  const SCROLL_VIEW_TOKENS =
+    /(?<=^|[\s(])<ScrollView(?=[\s/>])|<\/ScrollView>/gm;
 
-  /** position 之前最近的一个 <ScrollView 起始标签下标;没有返回 -1。 */
-  const lastScrollViewOpenBefore = (text: string, position: number): number => {
-    let last = -1;
-    SCROLL_VIEW_OPEN.lastIndex = 0;
-    let match = SCROLL_VIEW_OPEN.exec(text);
+  /** position 处的 ScrollView 嵌套深度(0 = 不在任何 ScrollView 内)。按出现
+   *  顺序累计开/闭标签求深度,而不是只看最近的一个开标签——内层 ScrollView
+   *  闭合之后,外层里的内容仍然处在 ScrollView 内。自闭合的 <ScrollView … />
+   *  没有闭合标签,不计入。 */
+  const scrollViewDepthAt = (text: string, position: number): number => {
+    let depth = 0;
+    SCROLL_VIEW_TOKENS.lastIndex = 0;
+    let match = SCROLL_VIEW_TOKENS.exec(text);
     while (match && match.index < position) {
-      last = match.index;
-      match = SCROLL_VIEW_OPEN.exec(text);
-    }
-    return last;
-  };
-
-  /** 该位置是否处在某个未闭合的 <ScrollView> 之内(跳过自闭合的)。 */
-  const insideScrollView = (text: string, position: number): boolean => {
-    let searchBefore = position;
-    for (;;) {
-      const open = lastScrollViewOpenBefore(text, searchBefore);
-      if (open < 0) return false;
-      // 离该位置更近的若是闭合标签,说明不在其内。
-      if (text.lastIndexOf('</ScrollView>', searchBefore) > open) return false;
-      const tagEnd = openingTagEnd(text, open);
-      if (tagEnd > 0 && text.slice(tagEnd - 1, tagEnd + 1) === '/>') {
-        searchBefore = open;
-        continue;
+      if (match[0] === '</ScrollView>') {
+        depth -= 1;
+      } else {
+        const tagEnd = openingTagEnd(text, match.index);
+        if (!(tagEnd > 0 && text.slice(tagEnd - 1, tagEnd + 1) === '/>')) {
+          depth += 1;
+        }
       }
-      return true;
+      match = SCROLL_VIEW_TOKENS.exec(text);
     }
-  };;
+    return depth;
+  };
 
   interface ContentColumnTag {
     start: number;
@@ -256,8 +258,10 @@ describe('ScrollView 内的 ContentColumn 不得自带底部内边距(2026-12-05
     const text = stripComments(fs.readFileSync(file, 'utf8'));
     let verified = 0;
 
-    for (const tag of contentColumnTags(text)) {
-      if (!tag.styleExpression || !insideScrollView(text, tag.start)) {
+    const tags = contentColumnTags(text);
+    SCROLL_VIEW_TOKENS.lastIndex = 0;
+    for (const tag of tags) {
+      if (!tag.styleExpression || scrollViewDepthAt(text, tag.start) <= 0) {
         continue;
       }
       const named = /^styles\.(\w+)$/.exec(tag.styleExpression);
@@ -268,6 +272,9 @@ describe('ScrollView 内的 ContentColumn 不得自带底部内边距(2026-12-05
           : undefined;
       // 无法静态解析就不放行:换一种写法等于绕过本契约。
       expect(source).toBeDefined();
+      // 展开运算符(...styles.padded / { ...styles.content })会把别处的内边距带
+      // 进来而无法静态追踪,同样不放行。
+      expect(source).not.toMatch(/\.\.\./);
       verified += 1;
       expect({
         file: relativePath,
@@ -278,7 +285,22 @@ describe('ScrollView 内的 ContentColumn 不得自带底部内边距(2026-12-05
       }).toEqual({ file: relativePath, style: tag.styleExpression, offending: undefined });
     }
 
-    // 每个文件至少验到一处,防止解析失灵后整体空转。
-    expect(verified).toBeGreaterThan(0);
+    // 同时用到 ScrollView 与 ContentColumn 的文件至少验到一处,防止解析失灵后
+    // 整体空转。
+    if (SCROLL_VIEW_TOKENS.test(text) && tags.length > 0) {
+      expect(verified).toBeGreaterThan(0);
+    }
+  });
+
+  it('清单非空(自动发现没有失灵)', () => {
+    expect(SCREENS).toEqual(
+      expect.arrayContaining([
+        'src/screens/settings/SettingsScreen.tsx',
+        'src/screens/projects/CommandCenterScreen.tsx',
+        'src/screens/terminals/TerminalListScreen.tsx',
+        'src/screens/vibecoding/VibeCodingListScreen.tsx',
+        'src/screens/auth/LoginScreen.tsx',
+      ]),
+    );
   });
 });

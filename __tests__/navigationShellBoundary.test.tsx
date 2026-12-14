@@ -42,107 +42,115 @@ const themeValue = {
   isDark: false,
 };
 
+// 桩组件名以 Mock 开头:既满足 React 组件命名(可在内部调 hook),又符合
+// jest.mock 工厂引用外部变量的 mock 前缀约定。
 /** tab 屏桩:顺手把读到的栏高上下文渲染出来。 */
-const mockTabScreen = (tab: string) => {
-  const R = require('react');
+function MockTabScreen({ tab }: { tab: string }) {
   const { View } = require('react-native');
   const { BottomTabBarHeightContext: HeightContext } = require('@react-navigation/bottom-tabs');
-  const height = R.useContext(HeightContext);
-  return R.createElement(View, { testID: 'tab-screen', tab, tabBarHeight: height });
-};
+  const height = React.useContext(HeightContext);
+  return React.createElement(View, { testID: 'tab-screen', tab, tabBarHeight: height });
+}
 /** 普通路由屏桩:渲染出路由名,便于断言「当前在哪个屏」。 */
-const mockRouteScreen = (route: string) => () => {
-  const R = require('react');
+function MockRouteScreen({ route }: { route: string }) {
   const { View } = require('react-native');
-  return R.createElement(View, { testID: 'route-screen', route });
-};
+  return React.createElement(View, { testID: 'route-screen', route });
+}
+/** 工厂里只允许引用 mock 前缀的标识符与 require,所以统一这样造元素。
+ *  用函数声明:整体提升,工厂在 import 阶段执行时它已可用。 */
+function mockTab(tab: string) {
+  return () => require('react').createElement(MockTabScreen, { tab });
+}
+function mockRoute(route: string) {
+  return () => require('react').createElement(MockRouteScreen, { route });
+}
 
 jest.mock('../src/screens/projects/CommandCenterScreen', () => ({
-  CommandCenterScreen: () => mockTabScreen('Dashboard'),
+  CommandCenterScreen: mockTab('Dashboard'),
 }));
 jest.mock('../src/screens/terminals/TerminalListScreen', () => ({
-  TerminalListScreen: () => mockTabScreen('Devices'),
+  TerminalListScreen: mockTab('Devices'),
 }));
 jest.mock('../src/screens/vibecoding/VibeCodingListScreen', () => ({
-  VibeCodingListScreen: () => mockTabScreen('VibeCoding'),
+  VibeCodingListScreen: mockTab('VibeCoding'),
 }));
 jest.mock('../src/screens/settings/SettingsScreen', () => ({
-  SettingsScreen: () => mockTabScreen('Account'),
+  SettingsScreen: mockTab('Account'),
 }));
 jest.mock('../src/screens/auth/LoginScreen', () => ({
-  LoginScreen: () => mockRouteScreen('Login')(),
+  LoginScreen: mockRoute('Login'),
 }));
 jest.mock('../src/screens/devices/DeviceCameraScannerScreen', () => ({
-  DeviceCameraScannerScreen: () => mockRouteScreen('DeviceCameraScanner')(),
+  DeviceCameraScannerScreen: mockRoute('DeviceCameraScanner'),
 }));
 jest.mock('../src/screens/devices/DeviceDetailScreen', () => ({
-  DeviceDetailScreen: () => mockRouteScreen('DeviceDetail')(),
+  DeviceDetailScreen: mockRoute('DeviceDetail'),
 }));
 jest.mock('../src/screens/devices/PortMappingsScreen', () => ({
-  PortMappingsScreen: () => mockRouteScreen('PortMappings')(),
+  PortMappingsScreen: mockRoute('PortMappings'),
 }));
 jest.mock('../src/screens/devices/DeviceTerminalScreen', () => ({
-  DeviceTerminalScreen: () => mockRouteScreen('DeviceTerminal')(),
+  DeviceTerminalScreen: mockRoute('DeviceTerminal'),
 }));
 jest.mock('../src/screens/devices/ProjectScanScreen', () => ({
-  ProjectScanScreen: () => mockRouteScreen('ProjectScan')(),
+  ProjectScanScreen: mockRoute('ProjectScan'),
 }));
 jest.mock('../src/screens/projects/ProjectDetailScreen', () => ({
-  ProjectDetailScreen: () => mockRouteScreen('ProjectDetail')(),
+  ProjectDetailScreen: mockRoute('ProjectDetail'),
 }));
 jest.mock('../src/screens/projects/ProjectPortsScreen', () => ({
-  ProjectPortsScreen: () => mockRouteScreen('ProjectPorts')(),
+  ProjectPortsScreen: mockRoute('ProjectPorts'),
 }));
 jest.mock('../src/screens/projects/ProjectSettingsScreen', () => ({
-  ProjectSettingsScreen: () => mockRouteScreen('ProjectSettings')(),
+  ProjectSettingsScreen: mockRoute('ProjectSettings'),
 }));
 jest.mock('../src/screens/projects/FileBrowserScreen', () => ({
-  FileBrowserScreen: () => mockRouteScreen('FileBrowser')(),
+  FileBrowserScreen: mockRoute('FileBrowser'),
 }));
 jest.mock('../src/screens/projects/FileEditorScreen', () => ({
-  FileEditorScreen: () => mockRouteScreen('FileEditor')(),
+  FileEditorScreen: mockRoute('FileEditor'),
 }));
 jest.mock('../src/screens/projects/ChangeReviewScreen', () => ({
-  ChangeReviewScreen: () => mockRouteScreen('ChangeReview')(),
+  ChangeReviewScreen: mockRoute('ChangeReview'),
 }));
 jest.mock('../src/screens/vibecoding/CreateVibeCodingScreen', () => ({
-  CreateVibeCodingScreen: () => mockRouteScreen('CreateVibeCoding')(),
+  CreateVibeCodingScreen: mockRoute('CreateVibeCoding'),
 }));
 jest.mock('../src/screens/vibecoding/AgentSessionsScreen', () => ({
-  AgentSessionsScreen: () => mockRouteScreen('AgentSessions')(),
+  AgentSessionsScreen: mockRoute('AgentSessions'),
 }));
 jest.mock('../src/screens/vibecoding/VibeCodingSessionScreen', () => ({
-  VibeCodingSessionScreen: () => mockRouteScreen('VibeCodingSession')(),
+  VibeCodingSessionScreen: mockRoute('VibeCodingSession'),
 }));
 jest.mock('../src/screens/DrawingScreen', () => ({
-  DrawingScreen: () => mockRouteScreen('Drawing')(),
+  DrawingScreen: mockRoute('Drawing'),
 }));
 jest.mock('../src/screens/AsciiScreen', () => ({
-  AsciiScreen: () => mockRouteScreen('Ascii')(),
+  AsciiScreen: mockRoute('Ascii'),
 }));
 jest.mock('../src/screens/vibecoding/GoalDetailScreen', () => ({
-  GoalDetailScreen: () => mockRouteScreen('GoalDetail')(),
+  GoalDetailScreen: mockRoute('GoalDetail'),
 }));
 jest.mock('../src/screens/vibecoding/SessionSettingsScreen', () => ({
-  SessionSettingsScreen: () => mockRouteScreen('SessionSettings')(),
+  SessionSettingsScreen: mockRoute('SessionSettings'),
 }));
 jest.mock('../src/screens/operations/ApprovalCenterScreen', () => ({
-  ApprovalCenterScreen: () => mockRouteScreen('ApprovalCenter')(),
+  ApprovalCenterScreen: mockRoute('ApprovalCenter'),
 }));
 jest.mock('../src/screens/operations/EventStreamScreen', () => ({
-  EventStreamScreen: () => mockRouteScreen('EventStream')(),
+  EventStreamScreen: mockRoute('EventStream'),
 }));
 jest.mock('../src/screens/operations/NotificationCenterScreen', () => ({
-  NotificationCenterScreen: () => mockRouteScreen('NotificationCenter')(),
+  NotificationCenterScreen: mockRoute('NotificationCenter'),
 }));
 jest.mock('../src/screens/operations/ListenerPanelScreen', () => ({
-  ListenerPanelScreen: () => mockRouteScreen('ListenerPanel')(),
+  ListenerPanelScreen: mockRoute('ListenerPanel'),
 }));
 jest.mock('../src/screens/preview/PreviewScreen', () => ({
-  PreviewScreen: () => mockRouteScreen('Preview')(),
+  PreviewScreen: mockRoute('Preview'),
 }));
 jest.mock('../src/screens/settings/AboutScreen', () => ({
-  AboutScreen: () => mockRouteScreen('About')(),
+  AboutScreen: mockRoute('About'),
 }));
 // 根导航器挂载即会跑的常驻 hook:与外壳分界无关,置空。
 jest.mock('../src/hooks/usePresenceHeartbeat', () => ({
@@ -358,6 +366,29 @@ describe('导航外壳分界:手机底栏 ↔ iPad 侧边栏', () => {
     expect(rails()).toHaveLength(0);
     expect(bars()).toHaveLength(1);
     expect(tabScreen('Devices').props.tabBarHeight).toBeGreaterThan(0);
+  });
+
+  it('窄 → 宽缩放:底栏卸载、侧边栏接管,聚焦 tab 保留', () => {
+    setWindow(390, 844);
+    renderApp();
+    // 先在手机壳里经底栏切到 VIBE。
+    act(() => {
+      bars()[0].findAllByType(TouchableOpacity)[2].props.onPress();
+    });
+    expect(useActiveTabStore.getState().activeTab).toBe('VibeCoding');
+    expect(tabScreen('VibeCoding')).toBeDefined();
+
+    setWindow(820, 1180);
+    expect(bars()).toHaveLength(0);
+    expect(rails()).toHaveLength(1);
+    expect(tabScreen('VibeCoding').props.tabBarHeight).toBe(0);
+    expect(useActiveTabStore.getState().activeTab).toBe('VibeCoding');
+
+    setWindow(390, 844);
+    expect(bars()).toHaveLength(1);
+    expect(rails()).toHaveLength(0);
+    expect(tabScreen('VibeCoding').props.tabBarHeight).toBeGreaterThan(0);
+    expect(useActiveTabStore.getState().activeTab).toBe('VibeCoding');
   });
 
   it('会话尚未水合:只渲染加载指示,不挂任何导航内容', () => {

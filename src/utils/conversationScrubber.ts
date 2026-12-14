@@ -248,8 +248,9 @@ export const railHeightFor = (markCount: number): number => {
  *  - 只内移「超出净空」的部分(R = S - SCRUBBER_COLUMN_CLEARANCE)。胶囊命中带
  *    最远触及 43 + R(hitSlop.left 20 + 胶囊宽 16 + 右距 7),正文内容缘在
  *    16 + S;R ≤ S - 28 保证命中带(以及 36pt 宽的回到底部按钮槽,触及 33 + R)
- *    永不压到消息内容上。于是 iPhone、内嵌面板、竖屏 iPad(S ≤ 13)都是 0,
- *    右缘几何逐项不变。
+ *    永不压到消息内容上。于是 iPhone、内嵌面板(S = 0)以及 gutter 不够宽的
+ *    窗口(S ≤ 28:iPhone 分屏、11" 及以下的竖屏 iPad,S ≤ 13)都是 0,右缘
+ *    几何逐项不变;12.9"/13" 竖屏(1024pt,S = 108)与各档横屏才有内移。
  *  - 封顶 SCRUBBER_RIGHT_INSET_MAX:13" 横屏 S = 239,照搬会把胶囊推离右框
  *    ~52mm(拇指够不着,也失去「贴边小地图」的可发现性)。
  * 非有限输入按 0 处理。

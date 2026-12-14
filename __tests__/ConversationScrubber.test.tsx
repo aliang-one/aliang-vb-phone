@@ -179,8 +179,11 @@ describe('ConversationScrubber rightInset(会话列内缩)', () => {
     });
   };
 
+  let commit: jest.Mock;
+
   beforeEach(() => {
     setWindow(1366, 1024);
+    commit = jest.fn();
   });
 
   afterEach(() => {
@@ -200,7 +203,7 @@ describe('ConversationScrubber rightInset(会话列内缩)', () => {
           collapsedMarks={marks}
           stops={stops}
           activeStopId="u1"
-          onCommit={jest.fn()}
+          onCommit={commit}
           rightInset={rightInset}
           belowRail={<View testID="scrubber-test-fab" />}
         />,
@@ -331,13 +334,41 @@ describe('ConversationScrubber rightInset(会话列内缩)', () => {
     rail().props.onMoveShouldSetResponderCapture(jitter as never);
     expect(rail().props.onMoveShouldSetResponder(jitter as never)).toBe(false);
 
-    // 起点在胶囊右侧的 dead gutter → 不抢占。
+    // 判据看的是「触点起点」而不是「当前位置」:起点在带内、已滑出带外 →
+    // 仍抢占;起点在胶囊右侧的 dead gutter、已滑进带内 → 不抢占。
+    rail().props.onStartShouldSetResponderCapture(touchAt(1270, 300) as never);
+    const slidOut = touchAt(1200, 300, [1270, 300]);
+    rail().props.onMoveShouldSetResponderCapture(slidOut as never);
+    expect(rail().props.onMoveShouldSetResponder(slidOut as never)).toBe(true);
+
     rail().props.onStartShouldSetResponderCapture(touchAt(1356, 300) as never);
-    const fromGutter = touchAt(1346, 300, [1356, 300]);
-    rail().props.onMoveShouldSetResponderCapture(fromGutter as never);
-    expect(rail().props.onMoveShouldSetResponder(fromGutter as never)).toBe(
-      false,
-    );
+    const slidIn = touchAt(1270, 300, [1356, 300]);
+    rail().props.onMoveShouldSetResponderCapture(slidIn as never);
+    expect(rail().props.onMoveShouldSetResponder(slidIn as never)).toBe(false);
+  });
+
+  it('静止点击(手指没有 move)按按下的位置解码停靠点,而不是恒为第一个', () => {
+    // RN 的 gestureState.moveY 在首个 move 事件之前恒为 0;grant 回调若读它,
+    // 任何不漂移的点击都会被解码成比例 0(= 第一个停靠点)。应读事件的 pageY。
+    setWindow(390, 844);
+    render();
+    // measure 桩:胶囊 pageY=172、高 44;y=300 → 比例钳到 1 → 第二个停靠点。
+    press(382, 300);
+    act(() => {
+      rail().props.onResponderRelease(touchAt(382, 300) as never);
+    });
+    expect(commit).toHaveBeenCalledWith('u2');
+
+    // 对照:点在胶囊顶端 → 第一个停靠点。
+    act(() => {
+      commit.mockClear();
+      rail().props.onResponderTerminate(touchAt(382, 300) as never);
+    });
+    press(382, 176);
+    act(() => {
+      rail().props.onResponderRelease(touchAt(382, 176) as never);
+    });
+    expect(commit).toHaveBeenCalledWith('u1');
   });
 
   it('改窗/旋转后命中带跟随实时窗宽(不冻结在挂载时的宽度)', () => {
