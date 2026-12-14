@@ -3409,12 +3409,15 @@ export const VibeCodingSessionScreen: React.FC<VibeCodingSessionScreenProps> = (
   );
 
   if (!session) {
-    return (
-      <SafeAreaWrapper>
+    // 与下方已加载分支同一套外壳规则:嵌入式面板在宿主屏的安全区内、也不是
+    // 栈屏幕——既不包 SafeAreaWrapper(否则面板顶上多出一截 insets.top 空白),
+    // 也不带返回键(否则加载态先闪出一个带箭头的第二层标题栏,加载完才换掉)。
+    const loading = (
+      <>
         <TopAppBar
           title="VibeCoding"
           subtitle="LOADING"
-          onBack={goBack}
+          onBack={embedded ? undefined : navigation.goBack}
         />
         <View style={styles.loadingState}>
           {loadingDetail && <ActivityIndicator color={theme.colors.primary} />}
@@ -3449,7 +3452,12 @@ export const VibeCodingSessionScreen: React.FC<VibeCodingSessionScreenProps> = (
             </TouchableOpacity>
           ) : null}
         </View>
-      </SafeAreaWrapper>
+      </>
+    );
+    return embedded ? (
+      <View style={styles.embeddedRoot}>{loading}</View>
+    ) : (
+      <SafeAreaWrapper>{loading}</SafeAreaWrapper>
     );
   }
 
