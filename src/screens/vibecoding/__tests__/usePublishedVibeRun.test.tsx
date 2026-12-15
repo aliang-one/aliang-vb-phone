@@ -1,33 +1,26 @@
 /**
  * usePublishedVibeRun — 聊天屏对"被查看会话"的发布节流门。
  *
- * 流式期间每个 100ms flush 都会给被查看会话新对象身份(useVibeRun 用
- * Object.is 比较),3700 行的屏幕组件体因此以 ≤10Hz 全量重跑。transcript
- * 派生链路早已用 useThrottledValue 收敛到 5Hz,但屏幕体本身没有。此 hook
- * 把"发布"也节流到同一节拍:活跃(queued/running/cancelling)时 ≤5Hz,
- * 非活跃/终止立即发布(settle、失败、等待审批的翻面零延迟)。
+ * 流式期间每个 100ms flush 都会给被查看会话新对象身份,5000 行的屏幕组件体若
+ * 直接订阅原始 run 就以 10Hz 全量重跑。此 hook 把"发布"节流到 5Hz(活跃:
+ * queued/running/cancelling),非活跃/终止立即发布(settle、失败、等待审批的
+ * 翻面零延迟)。
+ *
+ * 2026-12-15 修订:节流必须发生在**订阅之外**。旧实现内部用 useVibeRun(原始
+ * 订阅)——hook 在屏幕组件里调用,屏幕体早已随每次合批重跑,节流只节了往下游传
+ * 的值。现在 hook 自己用 store.subscribe 订阅,订阅方只在"发布"时重渲染。
  */
 import React from 'react';
 import TestRenderer, { act } from 'react-test-renderer';
 import { Text } from 'react-native';
 
-jest.mock('../../../store/controlCenterStore', () => {
-  const store = Object.assign(jest.fn(), {
-    getState: jest.fn(),
-    setState: jest.fn(),
-    subscribe: jest.fn(),
-  });
-  return {
-    useControlCenterStore: store,
-    // 真实 useVibeRun 的 selector 语义(vibeRuns.find + Object.is 比较)。
-    useVibeRun: (sessionId: string | undefined) =>
-      store((state: { vibeRuns: Array<{ id: string }> }) =>
-        sessionId
-          ? state.vibeRuns.find(run => run.id === sessionId)
-          : undefined,
-      ),
-  };
-});
+jest.mock('../../../services/platformTransport', () => ({
+  platformTransport: {
+    disconnect: jest.fn(),
+    loadSnapshot: jest.fn(),
+    connect: jest.fn(),
+  },
+}));
 
 import { useControlCenterStore } from '../../../store/controlCenterStore';
 import {
@@ -35,8 +28,6 @@ import {
   LIVE_SESSION_PUBLISH_MS,
 } from '../usePublishedVibeRun';
 import type { VibeCodingRun } from '../../../data/platformModels';
-
-const mockedStore = useControlCenterStore as unknown as jest.Mock;
 
 const makeRun = (over: Partial<VibeCodingRun>): VibeCodingRun =>
   ({
@@ -59,31 +50,22 @@ const makeRun = (over: Partial<VibeCodingRun>): VibeCodingRun =>
     ...over,
   }) as VibeCodingRun;
 
-/** Minimal store stub: vibeRuns array + useSyncExternalStore plumbing. */
+const liveRun = (over: Partial<VibeCodingRun> = {}) =>
+  makeRun({ status: 'running', runState: 'running', runStateVersion: 2, ...over });
+const settledRun = (over: Partial<VibeCodingRun> = {}) =>
+  makeRun({ status: 'idle', runState: 'completed', runStateVersion: 3, ...over });
+
 const seedRuns = (runs: VibeCodingRun[]) => {
-  let listeners: Array<() => void> = [];
-  const state = { vibeRuns: runs };
-  mockedStore.mockImplementation((selector: (s: typeof state) => unknown) => {
-    const useSyncExternalStore = React.useSyncExternalStore;
-    // Selector runs on every store tick; re-render when its result changes.
-    const subscribe = (cb: () => void) => {
-      listeners.push(cb);
-      return () => {
-        listeners = listeners.filter(l => l !== cb);
-      };
-    };
-    return useSyncExternalStore(
-      subscribe,
-      () => selector(state),
-      () => selector(state),
-    );
+  useControlCenterStore.setState({ vibeRuns: runs });
+};
+
+/** 模拟一次流式合批提交:被查看会话换新身份(内容也变)。 */
+const flushRun = (run: VibeCodingRun) => {
+  act(() => {
+    useControlCenterStore.setState(state => ({
+      vibeRuns: state.vibeRuns.map(existing => (existing.id === run.id ? run : existing)),
+    }));
   });
-  return {
-    update(next: VibeCodingRun[]) {
-      state.vibeRuns = next;
-      listeners.forEach(l => l());
-    },
-  };
 };
 
 let renderCount = 0;
@@ -99,13 +81,14 @@ describe('usePublishedVibeRun', () => {
   beforeEach(() => {
     jest.useFakeTimers();
     renderCount = 0;
+    lastPublished = undefined;
   });
   afterEach(() => {
     jest.useRealTimers();
   });
 
   test('活跃会话:store 身份翻转被合流,LIVE_SESSION_PUBLISH_MS 内不发布', () => {
-    const store = seedRuns([makeRun({ id: 'a', status: 'running' })]);
+    seedRuns([liveRun({ id: 'a' })]);
     let renderer!: TestRenderer.ReactTestRenderer;
     act(() => {
       renderer = TestRenderer.create(<Host sessionId="a" />);
@@ -113,9 +96,7 @@ describe('usePublishedVibeRun', () => {
     expect(lastPublished?.status).toBe('running');
 
     // 100ms flush:新身份、内容变化(step 更新)。
-    act(() => {
-      store.update([makeRun({ id: 'a', status: 'running', currentStep: 'step-2' })]);
-    });
+    flushRun(liveRun({ id: 'a', currentStep: 'step-2' }));
     act(() => {
       jest.advanceTimersByTime(50);
     });
@@ -130,45 +111,145 @@ describe('usePublishedVibeRun', () => {
     renderer.unmount();
   });
 
+  test('订阅方不随每次合批重渲染:流式 2 秒 20 次 flush,只按发布节拍重渲', () => {
+    seedRuns([liveRun({ id: 'a' })]);
+    let renderer!: TestRenderer.ReactTestRenderer;
+    act(() => {
+      renderer = TestRenderer.create(<Host sessionId="a" />);
+    });
+    const baseline = renderCount;
+
+    for (let tick = 1; tick <= 20; tick += 1) {
+      flushRun(liveRun({ id: 'a', currentStep: `step-${tick}` }));
+      act(() => {
+        jest.advanceTimersByTime(100);
+      });
+    }
+
+    // 2 秒 / 200ms 发布窗口 ≈ 10 次发布;旧实现(原始订阅)是 20 次全量重跑。
+    expect(renderCount - baseline).toBeLessThanOrEqual(11);
+    expect(renderCount - baseline).toBeLessThan(20);
+    // 且发布的确追上了最新值。
+    expect(lastPublished?.currentStep).toBe('step-20');
+    renderer.unmount();
+  });
+
+  test('与会话无关的 store 变更不重渲染订阅方', () => {
+    seedRuns([liveRun({ id: 'a' }), settledRun({ id: 'b' })]);
+    let renderer!: TestRenderer.ReactTestRenderer;
+    act(() => {
+      renderer = TestRenderer.create(<Host sessionId="a" />);
+    });
+    const baseline = renderCount;
+
+    act(() => {
+      useControlCenterStore.setState({ wsConnected: false });
+    });
+    flushRun(settledRun({ id: 'b', currentStep: 'other-session' }));
+    act(() => {
+      jest.advanceTimersByTime(LIVE_SESSION_PUBLISH_MS * 2);
+    });
+
+    expect(renderCount).toBe(baseline);
+    renderer.unmount();
+  });
+
   test('非活跃会话:身份翻转立即发布(0ms 门)', () => {
-    const store = seedRuns([makeRun({ id: 'a', status: 'idle' })]);
+    seedRuns([settledRun({ id: 'a' })]);
     let renderer!: TestRenderer.ReactTestRenderer;
     act(() => {
       renderer = TestRenderer.create(<Host sessionId="a" />);
     });
 
-    act(() => {
-      store.update([makeRun({ id: 'a', status: 'idle', currentStep: 'done-x' })]);
-      jest.advanceTimersByTime(0);
-    });
+    flushRun(settledRun({ id: 'a', currentStep: 'done-x' }));
     expect(lastPublished?.currentStep).toBe('done-x');
     renderer.unmount();
   });
 
   test('settle 翻面:running→idle 立即发布,不拖尾 200ms', () => {
-    const store = seedRuns([makeRun({ id: 'a', status: 'running' })]);
+    seedRuns([liveRun({ id: 'a' })]);
     let renderer!: TestRenderer.ReactTestRenderer;
     act(() => {
       renderer = TestRenderer.create(<Host sessionId="a" />);
     });
 
     // 回合结束:settle 广播把 status 翻成 idle。
-    act(() => {
-      store.update([makeRun({ id: 'a', status: 'idle', currentStep: 'final' })]);
-      jest.advanceTimersByTime(0);
-    });
+    flushRun(settledRun({ id: 'a', currentStep: 'final' }));
     expect(lastPublished?.status).toBe('idle');
     expect(lastPublished?.currentStep).toBe('final');
     renderer.unmount();
   });
 
   test('订阅不存在的会话:稳定返回 undefined,不抖动', () => {
-    seedRuns([makeRun({ id: 'b' })]);
+    seedRuns([settledRun({ id: 'b' })]);
     let renderer!: TestRenderer.ReactTestRenderer;
     act(() => {
       renderer = TestRenderer.create(<Host sessionId="a" />);
     });
     expect(lastPublished).toBeUndefined();
+    const baseline = renderCount;
+    flushRun(settledRun({ id: 'b', currentStep: 'x' }));
+    act(() => {
+      jest.advanceTimersByTime(1_000);
+    });
+    expect(lastPublished).toBeUndefined();
+    expect(renderCount).toBe(baseline);
+    renderer.unmount();
+  });
+
+  test('切换会话:首帧即返回新会话的 run,不残留旧会话的值', () => {
+    seedRuns([liveRun({ id: 'a', currentStep: 'a-step' }), liveRun({ id: 'b', currentStep: 'b-step' })]);
+    let renderer!: TestRenderer.ReactTestRenderer;
+    act(() => {
+      renderer = TestRenderer.create(<Host sessionId="a" />);
+    });
+    expect(lastPublished?.id).toBe('a');
+
+    act(() => {
+      renderer.update(<Host sessionId="b" />);
+    });
+    expect(lastPublished?.id).toBe('b');
+    expect(lastPublished?.currentStep).toBe('b-step');
+
+    // 旧会话此后再怎么流式,也不再影响新会话的订阅方。
+    const baseline = renderCount;
+    flushRun(liveRun({ id: 'a', currentStep: 'a-later' }));
+    act(() => {
+      jest.advanceTimersByTime(1_000);
+    });
+    expect(lastPublished?.id).toBe('b');
+    expect(renderCount).toBe(baseline);
+    renderer.unmount();
+  });
+
+  test('卸载后订阅取消:之后的 store 变更不再触发发布', () => {
+    seedRuns([liveRun({ id: 'a' })]);
+    let renderer!: TestRenderer.ReactTestRenderer;
+    act(() => {
+      renderer = TestRenderer.create(<Host sessionId="a" />);
+    });
+    act(() => {
+      renderer.unmount();
+    });
+    const baseline = renderCount;
+    expect(() => {
+      flushRun(liveRun({ id: 'a', currentStep: 'after-unmount' }));
+      act(() => {
+        jest.advanceTimersByTime(1_000);
+      });
+    }).not.toThrow();
+    expect(renderCount).toBe(baseline);
+  });
+
+  test('挂载与订阅之间漏掉的更新会被补上', () => {
+    seedRuns([liveRun({ id: 'a', currentStep: 'before-mount' })]);
+    let renderer!: TestRenderer.ReactTestRenderer;
+    act(() => {
+      renderer = TestRenderer.create(<Host sessionId="a" />);
+    });
+    // 首次提交后、effect 订阅前发生的一次更新(由同步的 getState 读到)。
+    flushRun(settledRun({ id: 'a', currentStep: 'right-after-mount' }));
+    expect(lastPublished?.currentStep).toBe('right-after-mount');
     renderer.unmount();
   });
 });
