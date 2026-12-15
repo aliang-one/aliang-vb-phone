@@ -1,5 +1,6 @@
 import { AppState } from 'react-native';
 import { platformTransport } from '../services/platformTransport';
+import type { PlatformProjectSnapshot } from '../services/platformTransport';
 import { create } from 'zustand';
 import { shallow, useShallow } from 'zustand/shallow';
 import type { PreviewLink, VibeCodingRun, VibeStatus } from '../data/platformModels';
@@ -551,6 +552,46 @@ export const useControlCenterStore = create<ControlCenterState>()(
         };
       }),
     );
+
+    // 单项目增量应用:project.updated 与「带载荷的 projects.updated」共用。
+    // publishProjectState 紧接着 project.updated 还会发一帧带同一个项目的
+    // projects.updated。带载荷时同样增量应用——此前 projects.updated 无视载荷
+    // 一律拉全量快照,AI 流式输出期间(服务端每秒广播一次)手机就每秒把整个
+    // App 的数据重载重渲一遍(2026-12-15 冻屏 RCA 头号原因)。
+    const applyProjectSnapshot = (snapshot: PlatformProjectSnapshot) => {
+      const nextProject = serverProjectToClient(snapshot);
+      set(state => {
+        const exists = state.projects.some(
+          project => project.id === nextProject.id,
+        );
+        const projects = exists
+          ? state.projects.map(project =>
+              project.id === nextProject.id ? nextProject : project,
+            )
+          : [nextProject, ...state.projects];
+        return {
+          projects,
+          devices: attachDeviceRelations(
+            state.devices,
+            projects,
+            state.vibeRuns,
+          ),
+          events: [
+            event(
+              'project.updated',
+              'Project updated',
+              nextProject.path,
+              'done',
+              {
+                deviceId: nextProject.deviceId,
+                projectId: nextProject.id,
+              },
+            ),
+            ...state.events,
+          ].slice(0, 120),
+        };
+      });
+    };
 
     return {
       ...createRealtimeSlice(set, get, store),
@@ -1879,41 +1920,25 @@ export const useControlCenterStore = create<ControlCenterState>()(
               return;
             }
 
-            case 'project.updated': {
-              const nextProject = serverProjectToClient(transportEvent.project);
-              set(state => {
-                const exists = state.projects.some(
-                  project => project.id === nextProject.id,
-                );
-                const projects = exists
-                  ? state.projects.map(project =>
-                      project.id === nextProject.id ? nextProject : project,
-                    )
-                  : [nextProject, ...state.projects];
-                return {
-                  projects,
-                  devices: attachDeviceRelations(
-                    state.devices,
-                    projects,
-                    state.vibeRuns,
-                  ),
-                  events: [
-                    event(
-                      'project.updated',
-                      'Project updated',
-                      nextProject.path,
-                      'done',
-                      {
-                        deviceId: nextProject.deviceId,
-                        projectId: nextProject.id,
-                      },
-                    ),
-                    ...state.events,
-                  ].slice(0, 120),
-                };
-              });
+            case 'project.updated':
+              applyProjectSnapshot(transportEvent.project);
               return;
-            }
+
+            case 'projects.updated':
+              if (transportEvent.project) {
+                applyProjectSnapshot(transportEvent.project);
+                return;
+              }
+              // 批量变更(hello / 状态同步 / 项目删除):帧里只有计数,没有可
+              // 增量应用的数据,仍然去抖后拉一次快照。
+              if (get().serverMode) {
+                scheduleRefreshDebounce(() =>
+                  get()
+                    .refreshFromServer()
+                    .catch(() => {}),
+                );
+              }
+              return;
 
             case 'project.deleted':
               set(state => {
@@ -1950,15 +1975,6 @@ export const useControlCenterStore = create<ControlCenterState>()(
               });
               return;
 
-            case 'projects.updated':
-              if (get().serverMode) {
-                scheduleRefreshDebounce(() =>
-                  get()
-                    .refreshFromServer()
-                    .catch(() => {}),
-                );
-              }
-              return;
 
             case 'operation.updated':
               get().applyOperationEvent(transportEvent.operation);
