@@ -56,6 +56,7 @@ describe('projects.updated 不再触发全量快照风暴', () => {
       devices: [],
       projects: [serverProjectToClient(serverProject())],
       vibeRuns: [],
+      events: [],
       refreshFromServer,
     });
   });
@@ -74,6 +75,47 @@ describe('projects.updated 不再触发全量快照风暴', () => {
     const project = useControlCenterStore.getState().projects.find(p => p.id === 'p1');
     expect(project?.name).toBe('rest1-renamed');
     expect(project?.branch).toBe('dev');
+  });
+
+  it('带载荷的 projects.updated 紧跟同项目的 project.updated(结构性路由连发两帧):状态应用一次,事件不重复记', () => {
+    const store = useControlCenterStore.getState();
+    store.handleTransportEvent({
+      type: 'project.updated',
+      project: serverProject({ name: 'rest1-renamed' }),
+      raw: { type: 'project.updated' },
+    } as unknown as PlatformTransportEvent);
+    store.handleTransportEvent({
+      type: 'projects.updated',
+      deviceId: 'd1',
+      project: serverProject({ name: 'rest1-renamed' }),
+      raw: { type: 'projects.updated', device_id: 'd1' },
+    } as unknown as PlatformTransportEvent);
+
+    const projectEvents = useControlCenterStore
+      .getState()
+      .events.filter(event => event.type === 'project.updated' && event.projectId === 'p1');
+    expect(projectEvents).toHaveLength(1);
+    expect(refreshFromServer).not.toHaveBeenCalled();
+    expect(useControlCenterStore.getState().projects.find(p => p.id === 'p1')?.name).toBe(
+      'rest1-renamed',
+    );
+  });
+
+  it('单独到达的带载荷 projects.updated(前面没有同项目的 project.updated):照常记一条事件', () => {
+    useControlCenterStore.getState().handleTransportEvent({
+      type: 'projects.updated',
+      deviceId: 'd1',
+      project: serverProject({ name: 'rest1-solo' }),
+      raw: { type: 'projects.updated', device_id: 'd1' },
+    } as unknown as PlatformTransportEvent);
+
+    const projectEvents = useControlCenterStore
+      .getState()
+      .events.filter(event => event.type === 'project.updated' && event.projectId === 'p1');
+    expect(projectEvents).toHaveLength(1);
+    expect(useControlCenterStore.getState().projects.find(p => p.id === 'p1')?.name).toBe(
+      'rest1-solo',
+    );
   });
 
   it('流式期间每秒一帧:全程零次全量快照', () => {

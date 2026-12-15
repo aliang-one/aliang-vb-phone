@@ -494,6 +494,52 @@ describe('useIncrementalList — 首屏重量闸(maxMountWeight)', () => {
     h.unmount();
   });
 
+  it('首帧列表短于 initialCount(重量没超上限):窗口保持 initialCount,列表长到 initialCount 之内不藏旧条目', () => {
+    const light = (count: number) => weighted(Array.from({ length: count }, () => 3));
+    const h = mount(light(3));
+    expect(h.api.visibleItems).toHaveLength(3);
+    expect(h.api.hasMore).toBe(false);
+    h.update(light(6));
+    // 旧实现(闸把窗口钉在首帧长度 3):后 3 条被藏到「加载更早」后面。
+    expect(h.api.visibleItems).toHaveLength(6);
+    expect(h.api.hasMore).toBe(false);
+    h.tick(32 * 10);
+    expect(h.api.visibleItems).toHaveLength(6);
+    h.unmount();
+  });
+
+  it('reset 后空列表,再到达短列表(草稿翻转形态):全部可见', () => {
+    const light = (count: number) => weighted(Array.from({ length: count }, () => 3));
+    const h = mount([], { resetKey: 'draft' });
+    h.update(light(1), 'draft');
+    expect(h.api.visibleItems).toHaveLength(1);
+    h.update(light(2), 'draft');
+    expect(h.api.visibleItems).toHaveLength(2);
+    expect(h.api.hasMore).toBe(false);
+    h.unmount();
+  });
+
+  it('initialRevealActive:补齐期间为 true(屏幕据此逐批立即贴底),补齐完成或被顶掉后为 false', () => {
+    const h = mount(heavy(30));
+    expect(h.api.initialRevealActive).toBe(true);
+    h.tick();
+    expect(h.api.initialRevealActive).toBe(true);
+    h.tick(32 * 10);
+    expect(h.api.initialRevealActive).toBe(false);
+    h.unmount();
+
+    const h2 = mount(heavy(30));
+    act(() => {
+      void h2.api.showMoreGradually();
+    });
+    expect(h2.api.initialRevealActive).toBe(false);
+    h2.unmount();
+
+    const h3 = mount(weighted(Array.from({ length: 30 }, () => 3)));
+    expect(h3.api.initialRevealActive).toBe(false);
+    h3.unmount();
+  });
+
   it('用户主动揭示不受重量闸限制', () => {
     const h = mount(heavy(30));
     expect(h.api.visibleCount).toBe(2);

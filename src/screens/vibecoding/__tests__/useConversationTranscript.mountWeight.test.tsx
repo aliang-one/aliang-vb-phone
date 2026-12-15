@@ -132,6 +132,54 @@ describe('useConversationTranscript — 回合窗口按气泡重量分批挂载'
     h.unmount();
   });
 
+  it('原地切换会话且活跃度同时翻转:切换那一帧就是新会话的转录,重会话照样受限', () => {
+    // 节流发布若不同步换 key,切换帧会拿着「新 isSessionLive + 旧会话转录」重建
+    // 回合列表,重量闸把这个新数组当成「新列表到达」提前裁决,真正的重会话列表
+    // 下一帧到达时反而不受限(2026-12-15 复审)。
+    const lightA = {
+      ...makeRun([
+        { id: 'uA0', role: 'user', content: 'q', timestamp: '10:00:00' },
+        { id: 'aA0', role: 'assistant', content: 'a', timestamp: '10:00:01' },
+        { id: 'uA1', role: 'user', content: 'q', timestamp: '10:00:02' },
+        { id: 'aA1', role: 'assistant', content: 'a', timestamp: '10:00:03' },
+      ]),
+      id: 'sess-A',
+    };
+    const heavyB = { ...makeRun(buildTranscript(TURN_COUNT)), id: 'sess-B' };
+    let latest!: Transcript;
+    const Harness: React.FC<{ session: VibeCodingRun; live: boolean }> = ({ session, live }) => {
+      latest = useConversationTranscript({
+        session,
+        targetSessionId: session.id,
+        isSessionLive: live,
+      });
+      return null;
+    };
+    let renderer: TestRenderer.ReactTestRenderer | undefined;
+    act(() => {
+      renderer = TestRenderer.create(<Harness session={lightA} live={false} />);
+    });
+    expect(latest.visibleTurns).toHaveLength(2);
+    expect(latest.visibleTurns[0].id).toBe('turn:uA0');
+
+    act(() => {
+      renderer!.update(<Harness session={heavyB} live />);
+    });
+    // 切换帧:看到的已经是 B 的回合,且首帧受限(不是 A 的列表也不是满窗)。
+    expect(latest.visibleTurns).toHaveLength(2);
+    expect(latest.visibleTurns.every(turn => turn.id.startsWith('turn:u'))).toBe(true);
+    expect(latest.conversationTurns).toHaveLength(TURN_COUNT);
+    expect(latest.turnList.visibleCount).toBe(2);
+
+    act(() => {
+      jest.advanceTimersByTime(32 * 10);
+    });
+    expect(latest.visibleTurns).toHaveLength(12);
+    act(() => {
+      renderer?.unmount();
+    });
+  });
+
   it('轻会话:首帧即 12 个回合,不安排补齐', () => {
     const transcript: AgentMessage[] = [];
     for (let turn = 0; turn < TURN_COUNT; turn += 1) {

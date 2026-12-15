@@ -92,9 +92,13 @@ export function useConversationTranscript(
     activityEventsByDisplayMessageId: new Map<string, StructuredActivityEvent[]>(),
   });
 
+  // resetKey = 目标会话:切换会话的那一帧就切到新会话的转录(缓存或空),不
+  // 让上一个会话的转录在节流窗里多活一帧——否则回合窗口的重量闸会拿旧会话
+  // 的列表当「新列表到达」做裁决(2026-12-15 复审)。
   const displayTranscriptSource = useThrottledValue(
     session?.transcript ?? EMPTY_TRANSCRIPT,
     isSessionLive ? LIVE_TRANSCRIPT_RENDER_MS : 0,
+    targetSessionId,
   );
 
   const visibleDisplaySource = useMemo(

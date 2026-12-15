@@ -863,6 +863,9 @@ export const VibeCodingSessionScreen: React.FC<VibeCodingSessionScreenProps> = (
   // Screen-local scroll flag: pendingScrollToEnd is checked by the
   // scroll-to-end effect in JSX. Not in the hook (coupled to JSX rendering).
   const pendingScrollToEndRef = useRef(false);
+  // 首屏补齐进行中的镜像(ref:onContentSizeChange 回调里读最新值;赋值在
+  // turnList 定义之后,见 useConversationTranscript 调用下方)。
+  const initialRevealActiveRef = useRef(false);
   const sendLockRef = useRef<string | null>(null);
   // Bug 3 fix: 自愈兜底。setSendingMessage(true) 时戳时间戳；handleSendText
   // 入口若 isSendingStale(sendingSinceRef.current)，强制清 sendingMessage /
@@ -1189,6 +1192,7 @@ export const VibeCodingSessionScreen: React.FC<VibeCodingSessionScreenProps> = (
     targetSessionId,
     isSessionLive,
   });
+  initialRevealActiveRef.current = turnList.initialRevealActive;
 
   // First-fetch guard: skip the auto-load only when we already hold the
   // transcript detail (an authoritative detailState — ready/empty — or a hot
@@ -3689,6 +3693,14 @@ export const VibeCodingSessionScreen: React.FC<VibeCodingSessionScreenProps> = (
           }}
           onMomentumScrollEnd={handleScroll}
           onContentSizeChange={(_, height) => {
+            // 首屏补齐进行中(重会话首帧按重量钳窗后逐批 prepend 旧回合):
+            // 每批都在视口上方,不走 120ms 防抖——否则每批都先露出旧回合再弹回
+            // 尾部。仍跟随尾部时立即贴底;用户已滚走(followTail=false)则不管。
+            if (initialRevealActiveRef.current && followTailRef.current) {
+              scrollViewRef.current?.scrollToEnd({ animated: false });
+              pendingScrollToEndRef.current = false;
+              return;
+            }
             // Guarded tail scroll: duplicate content-size callbacks from one
             // Fabric mount transaction (unchanged height) coalesce into the
             // already-scheduled scroll instead of arming a new native one.
