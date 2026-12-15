@@ -118,6 +118,38 @@ describe('projects.updated 不再触发全量快照风暴', () => {
     );
   });
 
+  it('同一项目连续的 project.updated(活跃路径每秒一帧 / hello 逐项帧)只记一条事件,别的项目插在中间则各记各的', () => {
+    const store = useControlCenterStore.getState();
+    store.handleTransportEvent({
+      type: 'project.updated',
+      project: serverProject({ last_active_at: '2026-12-15T00:00:01.000Z' }),
+      raw: { type: 'project.updated' },
+    } as unknown as PlatformTransportEvent);
+    store.handleTransportEvent({
+      type: 'project.updated',
+      project: serverProject({ last_active_at: '2026-12-15T00:00:02.000Z' }),
+      raw: { type: 'project.updated' },
+    } as unknown as PlatformTransportEvent);
+    store.handleTransportEvent({
+      type: 'project.updated',
+      project: serverProject({ id: 'p2', project_id: 'p2', name: 'other' }),
+      raw: { type: 'project.updated' },
+    } as unknown as PlatformTransportEvent);
+    store.handleTransportEvent({
+      type: 'project.updated',
+      project: serverProject({ last_active_at: '2026-12-15T00:00:03.000Z' }),
+      raw: { type: 'project.updated' },
+    } as unknown as PlatformTransportEvent);
+
+    const feed = useControlCenterStore.getState().events.filter(event => event.type === 'project.updated');
+    // p1 ×2 → 1 条;p2 ×1;p1 再来(p2 在中间隔开)→ 再记 1 条。
+    expect(feed.map(event => event.projectId)).toEqual(['p1', 'p2', 'p1']);
+    // 状态照常逐帧应用。
+    expect(useControlCenterStore.getState().projects.find(p => p.id === 'p1')?.lastDeploy).toBe(
+      '2026-12-15T00:00:03.000Z',
+    );
+  });
+
   it('流式期间每秒一帧:全程零次全量快照', () => {
     for (let second = 1; second <= 10; second += 1) {
       jest.advanceTimersByTime(1_000);

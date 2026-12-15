@@ -558,18 +558,15 @@ export const useControlCenterStore = create<ControlCenterState>()(
     // projects.updated。带载荷时同样增量应用——此前 projects.updated 无视载荷
     // 一律拉全量快照,AI 流式输出期间(服务端每秒广播一次)手机就每秒把整个
     // App 的数据重载重渲一遍(2026-12-15 冻屏 RCA 头号原因)。
-    const applyProjectSnapshot = (
-      snapshot: PlatformProjectSnapshot,
-      options: { skipEventIfLastIsSameProject?: boolean } = {},
-    ) => {
+    const applyProjectSnapshot = (snapshot: PlatformProjectSnapshot) => {
       const nextProject = serverProjectToClient(snapshot);
       set(state => {
-        // 服务端结构性路由(创建/设置)连发 project.updated + 带载荷的
-        // projects.updated(同项目同载荷):后者只应用状态——同项目的事件就在
-        // 队首,不再重复记一条。
+        // 同一项目连续的更新只记一条事件:AI 活跃路径每秒一帧、agent hello 的
+        // 逐项帧、结构性路由连发的 project.updated + 带载荷 projects.updated
+        // 都是「同项目连发」,逐帧各记一条只会把活动流刷成清一色的
+        // 「Project updated」。别的项目插在中间时各记各的。
         const lastEvent = state.events[0];
         const alreadyRecorded =
-          options.skipEventIfLastIsSameProject === true &&
           lastEvent?.type === 'project.updated' &&
           lastEvent.projectId === nextProject.id;
         const exists = state.projects.some(
@@ -1939,9 +1936,7 @@ export const useControlCenterStore = create<ControlCenterState>()(
 
             case 'projects.updated':
               if (transportEvent.project) {
-                applyProjectSnapshot(transportEvent.project, {
-                  skipEventIfLastIsSameProject: true,
-                });
+                applyProjectSnapshot(transportEvent.project);
                 return;
               }
               // 批量变更(hello / 状态同步 / 项目删除):帧里只有计数,没有可
