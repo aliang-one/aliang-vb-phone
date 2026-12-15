@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Modal,
@@ -31,6 +31,10 @@ import type { StructuredActivityEvent } from '../../data/platformModels';
 // 结构化缓存里，PhoneServer 详情端点按 task_id 从 subagents 镜像现取。
 const OPEN_MS = 280;
 const CLOSE_MS = 220;
+// 运行中条目的详情轮询间隔（SUB-17）：合成 envelope 只带聚合字段，工具轨迹
+// 的增量只在详情里。2s 兼顾「下一次工具调用发生后同一抽屉能看到该项」与
+// 请求量（同一时刻最多一个抽屉打开，inFlight 串行化防重入）。
+const SUBAGENT_DETAIL_POLL_MS = 2000;
 
 interface SubagentDrawerProps {
   open: boolean;
@@ -53,6 +57,14 @@ export const SubagentDrawer: React.FC<SubagentDrawerProps> = ({ open, event, onC
   const [loaded, setLoaded] = useState<Loaded>({});
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState(false);
+  // 首次拉到内容后置位，刷新期间据此决定 spinner 还是保留旧内容。
+  const loadedRef = useRef({ hasContent: false });
+  // task 切换时清空上一任务的内容与 hasContent（不同任务的 tools/text 不许串）。
+  useEffect(() => {
+    setLoaded({});
+    loadedRef.current.hasContent = false;
+    setLoadError(false);
+  }, [event?.taskId]);
 
   // 打开/关闭驱动滑入滑出动画；收起动画走完再真正卸载（unmount 由父层
   // visible=false + 300ms 延迟兜底——与 BottomSheet 的 CLOSE_MS 同款纪律，
@@ -72,26 +84,51 @@ export const SubagentDrawer: React.FC<SubagentDrawerProps> = ({ open, event, onC
   // event 引用则每次渲染都取消重发——开抽屉即变成 ~5 次/秒的请求风暴，
   // loading 分支遮蔽正文造成 spinner 永久闪烁。phase 变化（running→终态）
   // 仍触发重拉，让用户在抽屉开着时看到最终结果。
+  // SUB-17 两条纪律：
+  // ① 重拉不抹已显示内容——首次拉到前显示 spinner，之后刷新保留旧 tools/text
+  //   （刷新失败同样保留，只在从未有内容时才报「详情不可用」）。「打开面板或
+  //   刷新详情时，已经显示的运行步骤保持可见」是验收原文；旧实现在每次
+  //   loading=true 时把工具轨迹整段换成 spinner，phase 一变就闪回空白。
+  // ② 运行中条目固定 2s 轮询详情——合成 envelope 只带聚合计数，工具轨迹的
+  //   增量只在详情里。旧实现只在 phase 变化时重拉，running→progress 期间
+  //   phase 不变，新工具调用在抽屉开着时永远看不到。
+  const runningForPoll = open && !!event && (event.phase === 'started' || event.phase === 'progress');
   useEffect(() => {
     if (!open || !event) return;
     let cancelled = false;
-    setLoading(true);
-    setLoadError(false);
-    fetchStructuredEventDetail(event.sessionId, `synth:${event.taskId}`)
-      .then(r => {
-        if (!cancelled) setLoaded({ text: r.text, truncated: r.truncated, tools: r.tools });
-      })
-      .catch(() => {
-        if (!cancelled) setLoadError(true);
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
-      });
+    let inFlight = false;
+    const load = () => {
+      if (cancelled || inFlight) return;
+      inFlight = true;
+      if (!loadedRef.current.hasContent) setLoading(true);
+      fetchStructuredEventDetail(event.sessionId, `synth:${event.taskId}`)
+        .then(r => {
+          if (cancelled) return;
+          loadedRef.current.hasContent = true;
+          setLoaded({ text: r.text, truncated: r.truncated, tools: r.tools });
+          setLoadError(false);
+        })
+        .catch(() => {
+          if (!cancelled) setLoadError(true);
+        })
+        .finally(() => {
+          inFlight = false;
+          if (!cancelled) setLoading(false);
+        });
+    };
+    load();
+    if (runningForPoll) {
+      const timer = setInterval(load, SUBAGENT_DETAIL_POLL_MS);
+      return () => {
+        cancelled = true;
+        clearInterval(timer);
+      };
+    }
     return () => {
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- event 是身份不稳定的内联对象，只认关键字段
-  }, [open, event?.sessionId, event?.taskId, event?.phase]);
+  }, [open, event?.sessionId, event?.taskId, event?.phase, runningForPoll]);
 
   const panelStyle = useAnimatedStyle(() => ({ transform: [{ translateX: tx.value }] }));
 
@@ -151,11 +188,11 @@ export const SubagentDrawer: React.FC<SubagentDrawerProps> = ({ open, event, onC
             keyboardShouldPersistTaps="handled"
           >
             {/* 工具轨迹：重字段按需拉到才渲染（合成 envelope 只带聚合计数） */}
-            {loading ? (
+            {!loadedRef.current.hasContent && loading ? (
               <View style={styles.center}>
                 <ActivityIndicator size="small" color={theme.colors.primary} />
               </View>
-            ) : loadError ? (
+            ) : !loadedRef.current.hasContent && loadError ? (
               <Text style={[theme.typography.labelSm, { color: theme.colors.error }]}>
                 {t('activity.subagentDetailUnavailable')}
               </Text>

@@ -49,40 +49,109 @@ async function flush() {
   await act(async () => {});
 }
 
+function collectTexts(root: TestRenderer.ReactTestInstance | TestRenderer.ReactTestRenderer): string[] {
+  const texts: string[] = [];
+  root.root.findAllByType('Text' as never).forEach(node => {
+    const { children } = node.props as { children?: unknown };
+    if (typeof children === 'string') texts.push(children);
+  });
+  return texts;
+}
+
 describe('SubagentDrawer 详情按需拉取', () => {
+  // SUB-17 起运行中条目带 2s 轮询定时器:用例结束必须卸载 root,否则定时器把
+  // 组件留在 Jest 环境里,teardown 后仍触发状态更新("update not wrapped in
+  // act" + "import after environment torn down" 噪音)。
+  const roots: TestRenderer.ReactTestRenderer[] = [];
+  function mount(el: React.ReactElement) {
+    let root!: TestRenderer.ReactTestRenderer;
+    act(() => {
+      root = TestRenderer.create(el);
+    });
+    roots.push(root);
+    return root;
+  }
   beforeEach(() => {
     fetchMock.mockReset();
     fetchMock.mockResolvedValue({ text: '结果全文', truncated: false, tools: [] });
   });
-
-  it('父层以新对象引用反复重渲染(同 taskId/phase)→ 只拉一次', async () => {
-    let root!: TestRenderer.ReactTestRenderer;
-    act(() => {
-      root = TestRenderer.create(
-        <SubagentDrawer open event={makeEvent()} onClose={() => {}} />,
-      );
-    });
-    await flush();
-    expect(fetchMock).toHaveBeenCalledTimes(1);
-    expect(fetchMock.mock.calls[0]).toEqual(['sess-1', 'synth:task-1']);
-
-    // 模拟 live 会话父层 ≤5Hz 重渲染:每次都是全新对象、字段相同。
-    for (let i = 0; i < 4; i++) {
-      act(() => {
-        root.update(<SubagentDrawer open event={makeEvent()} onClose={() => {}} />);
-      });
+  afterEach(() => {
+    while (roots.length) {
+      const root = roots.pop()!;
+      act(() => root.unmount());
     }
-    await flush();
-    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('父层以新对象引用反复重渲染(同 taskId/phase)→ 不触发额外重拉(轮询之外)', async () => {
+    jest.useFakeTimers();
+    try {
+      const root = mount(<SubagentDrawer open event={makeEvent()} onClose={() => {}} />);
+      await flush();
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(fetchMock.mock.calls[0]).toEqual(['sess-1', 'synth:task-1']);
+
+      // 模拟 live 会话父层 ≤5Hz 重渲染:每次都是全新对象、字段相同。
+      for (let i = 0; i < 4; i++) {
+        await act(async () => {
+          root.update(<SubagentDrawer open event={makeEvent()} onClose={() => {}} />);
+        });
+      }
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+
+      // SUB-17:运行中条目按固定间隔轮询详情(工具轨迹增量只在详情里)。
+      await act(async () => {
+        jest.advanceTimersByTime(2000);
+      });
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      await act(async () => {
+        jest.advanceTimersByTime(2000);
+      });
+      expect(fetchMock).toHaveBeenCalledTimes(3);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('SUB-17:轮询刷新期间保留已显示的工具轨迹,不闪回 spinner', async () => {
+    jest.useFakeTimers();
+    try {
+      let resolveSecond!: (v: { text: string; truncated: boolean; tools: never[] }) => void;
+      fetchMock.mockResolvedValueOnce({
+        text: '', truncated: false,
+        tools: [{ tool: 'Bash', summary: 'echo first', is_error: false }],
+      });
+      fetchMock.mockImplementationOnce(() => new Promise(resolve => { resolveSecond = resolve; }));
+      const root = mount(<SubagentDrawer open event={makeEvent()} onClose={() => {}} />);
+      await flush();
+      await flush();
+      let texts = collectTexts(root);
+      expect(texts).toContain('echo first');
+      expect(texts).not.toContain('详情拉取失败');
+
+      // 第二次轮询在途(未 resolve):旧轨迹必须仍然可见。
+      await act(async () => {
+        jest.advanceTimersByTime(2000);
+      });
+      texts = collectTexts(root);
+      expect(texts).toContain('echo first');
+
+      // 新轨迹到达后替换显示。
+      await act(async () => {
+        resolveSecond({
+          text: '', truncated: false,
+          tools: [{ tool: 'Bash', summary: 'echo second', is_error: false }],
+        });
+      });
+      texts = collectTexts(root);
+      expect(texts).toContain('echo second');
+      expect(texts).not.toContain('echo first');
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   it('换 taskId → 重拉新任务的 synth 详情', async () => {
-    let root!: TestRenderer.ReactTestRenderer;
-    act(() => {
-      root = TestRenderer.create(
-        <SubagentDrawer open event={makeEvent()} onClose={() => {}} />,
-      );
-    });
+    const root = mount(<SubagentDrawer open event={makeEvent()} onClose={() => {}} />);
     await flush();
     act(() => {
       root.update(
@@ -99,12 +168,7 @@ describe('SubagentDrawer 详情按需拉取', () => {
   });
 
   it('phase 变化(running→终态)→ 重拉,抽屉里能看到最终结果', async () => {
-    let root!: TestRenderer.ReactTestRenderer;
-    act(() => {
-      root = TestRenderer.create(
-        <SubagentDrawer open event={makeEvent({ phase: 'progress' })} onClose={() => {}} />,
-      );
-    });
+    const root = mount(<SubagentDrawer open event={makeEvent({ phase: 'progress' })} onClose={() => {}} />);
     await flush();
     expect(fetchMock).toHaveBeenCalledTimes(1);
     act(() => {
@@ -117,29 +181,15 @@ describe('SubagentDrawer 详情按需拉取', () => {
   });
 
   it('关闭态(open=false)不拉取', async () => {
-    act(() => {
-      TestRenderer.create(
-        <SubagentDrawer open={false} event={null} onClose={() => {}} />,
-      );
-    });
+    mount(<SubagentDrawer open={false} event={null} onClose={() => {}} />);
     await flush();
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it('拉取失败 → 显示不可用文案而非空白', async () => {
     fetchMock.mockRejectedValueOnce(new Error('network'));
-    let root!: TestRenderer.ReactTestRenderer;
-    act(() => {
-      root = TestRenderer.create(
-        <SubagentDrawer open event={makeEvent()} onClose={() => {}} />,
-      );
-    });
+    const root = mount(<SubagentDrawer open event={makeEvent()} onClose={() => {}} />);
     await flush();
-    const texts: string[] = [];
-    root.root.findAllByType('Text' as never).forEach(node => {
-      const { children } = node.props as { children?: unknown };
-      if (typeof children === 'string') texts.push(children);
-    });
-    expect(texts.join('\n')).toContain('详情拉取失败');
+    expect(collectTexts(root).join('\n')).toContain('详情拉取失败');
   });
 });
