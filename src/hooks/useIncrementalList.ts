@@ -1,11 +1,38 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
-interface IncrementalListOptions {
+interface IncrementalListOptions<T> {
   initialCount?: number;
   step?: number;
   resetKey?: string | number | boolean;
   from?: 'start' | 'end';
+  /**
+   * 单次 commit 的挂载重量上限(须同时给 weightOf,否则不生效)。开启后:
+   *  - 列表(每个 resetKey)首次出现条目的那一帧,初始窗口在 initialCount 之内再按
+   *    「窗口内条目重量之和 ≤ maxMountWeight」收缩(至少 1 条);不足 initialCount
+   *    的部分隔一拍(批间隔)后分批补齐到 initialCount。打开重会话时首帧不再同步
+   *    挂载十几个回合的全部气泡(2026-12-15 冻屏 RCA)。
+   *  - 分批揭示(showMoreGradually / revealThroughGradually)每批同时受条数与重量
+   *    约束。用户主动揭示(showMore / showAll / revealThrough)不受限。
+   */
+  maxMountWeight?: number;
+  weightOf?: (item: T) => number;
 }
+
+/** 首屏重量闸的裁决(按 resetKey 维度)。 */
+interface MountGate {
+  key: string | number | boolean | undefined;
+  /** reset 前一帧的列表引用:与它不同即「新列表到达」。 */
+  prevItems: unknown[] | null;
+  /** 本 reset 已对首个非空列表做过裁决。 */
+  decided: boolean;
+  /** 裁决确实把首帧窗口压到了 initialCount 之下(重量超上限才是,列表短不算)。 */
+  clamped: boolean;
+  /** 首帧窗口不足 initialCount:需要分批补齐。 */
+  reveal: boolean;
+}
+
+/** 首屏补齐的阶段:idle=无补齐;pending=首帧已落地、隔一拍起步;revealing=逐批补齐中。 */
+type InitialRevealPhase = 'idle' | 'pending' | 'revealing';
 
 export interface RevealGraduallyOptions {
   chunkSize?: number;
@@ -26,6 +53,44 @@ export interface RevealSettleResult {
 const DEFAULT_REVEAL_CHUNK_SIZE = 4;
 const DEFAULT_REVEAL_CHUNK_GAP_MS = 32;
 
+interface WeightOptions<T> {
+  maxMountWeight: number | undefined;
+  weightOf: ((item: T) => number) | undefined;
+  from: 'start' | 'end';
+}
+
+/**
+ * 从当前窗口边缘再纳入至多 countLimit 条时,本批实际纳入几条:给了重量上限就
+ * 在「累计重量 ≤ maxMountWeight」内尽量多纳入(首条必纳入,保证推进);没给则
+ * 原样返回 countLimit(行为与引入重量闸之前完全一致)。
+ */
+const chunkWithinWeight = <T,>(
+  items: T[],
+  currentCount: number,
+  countLimit: number,
+  options: WeightOptions<T>,
+): number => {
+  const { maxMountWeight, weightOf, from } = options;
+  if (maxMountWeight === undefined || weightOf === undefined) {
+    return countLimit;
+  }
+  const room = Math.min(countLimit, items.length - currentCount);
+  if (room <= 0) return 0;
+  const itemAt = (offset: number) =>
+    from === 'end'
+      ? items[items.length - currentCount - 1 - offset]
+      : items[currentCount + offset];
+  let weight = 0;
+  let count = 0;
+  while (count < room) {
+    const next = Math.max(0, weightOf(itemAt(count)) || 0);
+    if (count > 0 && weight + next > maxMountWeight) break;
+    weight += next;
+    count += 1;
+  }
+  return count;
+};
+
 export const useIncrementalList = <T,>(
   items: T[],
   {
@@ -33,9 +98,21 @@ export const useIncrementalList = <T,>(
     step = 10,
     resetKey,
     from = 'start',
-  }: IncrementalListOptions = {},
+    maxMountWeight,
+    weightOf,
+  }: IncrementalListOptions<T> = {},
 ) => {
   const [visibleCount, setVisibleCount] = useState(initialCount);
+  const weightCapEnabled = maxMountWeight !== undefined && weightOf !== undefined;
+  const itemsRef = useRef(items);
+  itemsRef.current = items;
+  // 重量选项走 ref:分批揭示的回调必须保持引用恒定(调用方常传内联箭头)。
+  const weightOptionsRef = useRef<WeightOptions<T>>({
+    maxMountWeight,
+    weightOf,
+    from,
+  });
+  weightOptionsRef.current = { maxMountWeight, weightOf, from };
   // 分批揭示的批间定时器;窗口镜像 ref 供绝对式分批在调用时取起点。
   const revealTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   // 在途揭示的 settle 集合:被顶掉/取消时以 {superseded:true} 决议,等待方
@@ -47,7 +124,60 @@ export const useIncrementalList = <T,>(
   const visibleCountRef = useRef(visibleCount);
   visibleCountRef.current = visibleCount;
 
+  // 首屏重量闸(maxMountWeight):在 render 期判定并纠正窗口,保证受限窗口在
+  // 首个 commit 之前就生效——放到 effect 里会先提交一帧满窗口(正是要消掉的
+  // 巨挂载)。「新列表到达」= 列表非空且引用不同于 reset 前一帧的列表:reset
+  // 时发布节流可能还挂着上一个会话的列表,不能拿它算重量。
+  const prevItemsRef = useRef<T[] | null>(null);
+  const [gate, setGate] = useState<MountGate>(() => ({
+    key: resetKey,
+    prevItems: null,
+    decided: false,
+    clamped: false,
+    reveal: false,
+  }));
+  // 首屏补齐进行中:调用方(会话屏)据此在每批 prepend 后立即贴底,不走防抖。
+  const [initialRevealPhase, setInitialRevealPhase] =
+    useState<InitialRevealPhase>('idle');
+  if (weightCapEnabled) {
+    let nextGate = gate;
+    if (!Object.is(gate.key, resetKey)) {
+      nextGate = {
+        key: resetKey,
+        prevItems: prevItemsRef.current,
+        decided: false,
+        clamped: false,
+        reveal: false,
+      };
+      setGate(nextGate);
+    }
+    if (!nextGate.decided && items.length > 0 && items !== nextGate.prevItems) {
+      const cappedCount = chunkWithinWeight(items, 0, initialCount, {
+        maxMountWeight,
+        weightOf,
+        from,
+      });
+      // 只有重量真的把窗口压到「无闸时的窗口」(initialCount 与列表长度取小)
+      // 之下才算钳住;列表本来就短于 initialCount 时窗口保持 initialCount;
+      // 否则窗口被钉在首帧长度,之后新进的回合把早期对话挤到「加载更早」后面。
+      const clamped = cappedCount < Math.min(initialCount, items.length);
+      setGate({
+        key: resetKey,
+        prevItems: nextGate.prevItems,
+        decided: true,
+        clamped,
+        reveal: clamped,
+      });
+      if (clamped && cappedCount !== visibleCount) {
+        setVisibleCount(cappedCount);
+      }
+    }
+  }
+  prevItemsRef.current = items;
+
   const cancelReveal = useCallback(() => {
+    // 任何取消(用户揭示 / reset / 卸载)都终结首屏补齐阶段。
+    setInitialRevealPhase(current => (current === 'idle' ? current : 'idle'));
     if (revealTimerRef.current !== null) {
       clearTimeout(revealTimerRef.current);
       revealTimerRef.current = null;
@@ -63,9 +193,12 @@ export const useIncrementalList = <T,>(
   useEffect(() => cancelReveal, [cancelReveal]);
 
   useEffect(() => {
-    setVisibleCount(initialCount);
     cancelReveal();
-  }, [initialCount, resetKey, cancelReveal]);
+    // 重量闸确实钳住了首帧窗口时(reset 与新列表同帧到达的形态),窗口值就是
+    // 钳出来的,不能再用 initialCount 覆盖回去;没钳住则照常重置。
+    if (weightCapEnabled && gate.clamped) return;
+    setVisibleCount(initialCount);
+  }, [initialCount, resetKey, cancelReveal, weightCapEnabled, gate.clamped]);
 
   const visibleItems = useMemo(
     () =>
@@ -123,10 +256,15 @@ export const useIncrementalList = <T,>(
         pendingSettlesRef.current.add(finish);
         let remaining = step;
         const tick = () => {
-          const chunk = Math.min(chunkSize, remaining);
+          const chunk = chunkWithinWeight(
+            itemsRef.current,
+            visibleCountRef.current,
+            Math.min(chunkSize, remaining),
+            weightOptionsRef.current,
+          );
           remaining -= chunk;
           setVisibleCount(current => current + chunk);
-          if (remaining > 0) {
+          if (remaining > 0 && chunk > 0) {
             revealTimerRef.current = setTimeout(tick, gapMs);
           } else {
             revealTimerRef.current = null;
@@ -173,11 +311,17 @@ export const useIncrementalList = <T,>(
         }
         let done = 0;
         const tick = () => {
-          done = Math.min(done + chunkSize, remaining);
-          setVisibleCount(current =>
-            Math.max(current, Math.min(current + chunkSize, neededVisibleCount)),
+          const chunk = chunkWithinWeight(
+            itemsRef.current,
+            visibleCountRef.current,
+            Math.min(chunkSize, remaining - done),
+            weightOptionsRef.current,
           );
-          if (done < remaining) {
+          done = Math.min(done + chunk, remaining);
+          setVisibleCount(current =>
+            Math.max(current, Math.min(current + chunk, neededVisibleCount)),
+          );
+          if (done < remaining && chunk > 0) {
             revealTimerRef.current = setTimeout(tick, gapMs);
           } else {
             revealTimerRef.current = null;
@@ -189,9 +333,29 @@ export const useIncrementalList = <T,>(
     },
     [cancelReveal],
   );
+  // 首帧窗口不足 initialCount:隔一拍再分批补齐,让受限的首帧先提交、挂载完。
+  // 定时器挂在 revealTimerRef 上,reset / 卸载 / 用户发起的揭示都会经
+  // cancelReveal() 把它清掉(补齐被用户动作顶掉时静默让位,窗口由用户动作接管)。
+  useEffect(() => {
+    if (!weightCapEnabled || !gate.reveal) return;
+    cancelReveal();
+    setInitialRevealPhase('pending');
+    revealTimerRef.current = setTimeout(() => {
+      revealTimerRef.current = null;
+      // 起手 cancelReveal 会把阶段归 idle,随后切回 revealing(同批次后写者胜);
+      // 自然收尾经 onSettled 归 idle,被顶掉则由顶掉方的 cancelReveal 归 idle。
+      const done = revealThroughGradually(initialCount, {
+        onSettled: () => setInitialRevealPhase('idle'),
+      });
+      setInitialRevealPhase('revealing');
+      void done;
+    }, DEFAULT_REVEAL_CHUNK_GAP_MS);
+  }, [gate, initialCount, weightCapEnabled, cancelReveal, revealThroughGradually]);
 
   return {
     visibleItems,
+    /** 首屏补齐进行中(仅重量闸开启且首帧被钳时会出现)。 */
+    initialRevealActive: initialRevealPhase !== 'idle',
     visibleCount: Math.min(visibleCount, items.length),
     totalCount: items.length,
     hasMore: visibleCount < items.length,

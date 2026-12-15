@@ -234,7 +234,14 @@ export type PlatformTransportEvent =
   | { type: 'transfer.updated'; transfer: PlatformTransferStatus; raw: Record<string, unknown> }
   | { type: 'project.updated'; project: PlatformProjectSnapshot; raw: Record<string, unknown> }
   | { type: 'project.deleted'; projectId: string; raw: Record<string, unknown> }
-  | { type: 'projects.updated'; deviceId?: string; raw: Record<string, unknown> }
+  | {
+      type: 'projects.updated';
+      deviceId?: string;
+      /** 单项目更新时随帧携带(publishProjectState);批量通知(hello/状态同步/
+       *  删除)只有计数,没有这一项。 */
+      project?: PlatformProjectSnapshot;
+      raw: Record<string, unknown>;
+    }
   | { type: 'client.presence.updated'; raw: Record<string, unknown> }
   | { type: 'raw'; raw: Record<string, unknown> };
 
@@ -1072,6 +1079,7 @@ class PlatformTransport {
       return {
         type: 'projects.updated',
         deviceId: asString(message.device_id),
+        project: isServerProject(message.project) ? message.project : undefined,
         raw: message,
       };
     }

@@ -28,6 +28,7 @@ import { RouteProp } from '@react-navigation/native';
 import { useTheme } from '../../theme/useTheme';
 import { CONTENT_MAX_WIDTH } from '../../theme/layout';
 import { useResponsiveLayout } from '../../hooks/useResponsiveLayout';
+import { useStableCallback } from '../../hooks/useStableCallback';
 import { CLOSE_MS as SHEET_CLOSE_MS } from '../../components/shared/BottomSheet';
 import { useTranslation } from 'react-i18next';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -862,6 +863,9 @@ export const VibeCodingSessionScreen: React.FC<VibeCodingSessionScreenProps> = (
   // Screen-local scroll flag: pendingScrollToEnd is checked by the
   // scroll-to-end effect in JSX. Not in the hook (coupled to JSX rendering).
   const pendingScrollToEndRef = useRef(false);
+  // 首屏补齐进行中的镜像(ref:onContentSizeChange 回调里读最新值;赋值在
+  // turnList 定义之后,见 useConversationTranscript 调用下方)。
+  const initialRevealActiveRef = useRef(false);
   const sendLockRef = useRef<string | null>(null);
   // Bug 3 fix: 自愈兜底。setSendingMessage(true) 时戳时间戳；handleSendText
   // 入口若 isSendingStale(sendingSinceRef.current)，强制清 sendingMessage /
@@ -1188,6 +1192,7 @@ export const VibeCodingSessionScreen: React.FC<VibeCodingSessionScreenProps> = (
     targetSessionId,
     isSessionLive,
   });
+  initialRevealActiveRef.current = turnList.initialRevealActive;
 
   // First-fetch guard: skip the auto-load only when we already hold the
   // transcript detail (an authoritative detailState — ready/empty — or a hot
@@ -1965,7 +1970,7 @@ export const VibeCodingSessionScreen: React.FC<VibeCodingSessionScreenProps> = (
     ]),
   );
 
-  const handleVoiceCaptureStart = useCallback(() => {
+  const handleVoiceCaptureStart = useStableCallback(() => {
     if (
       session?.purpose !== 'goal' &&
       (deviceOffline || shouldDisableComposerForProvider)
@@ -2000,13 +2005,13 @@ export const VibeCodingSessionScreen: React.FC<VibeCodingSessionScreenProps> = (
           Alert.alert(t('common:voice.recognizeFailed'), t('common:voice.recorderBusy'));
         }
       });
-  }, [deviceOffline, shouldDisableComposerForProvider, voiceStt, session, project, t]);
+  });
 
   const handleVoiceCaptureEnd = useCallback(() => {
     void voiceStt.stop();
   }, [voiceStt]);
 
-  const handleVoiceCapture = useCallback(() => {
+  const handleVoiceCapture = useStableCallback(() => {
     if (
       voiceStt.status === 'recording' ||
       voiceStt.status === 'connecting' ||
@@ -2016,10 +2021,10 @@ export const VibeCodingSessionScreen: React.FC<VibeCodingSessionScreenProps> = (
       return;
     }
     handleVoiceCaptureStart();
-  }, [handleVoiceCaptureEnd, handleVoiceCaptureStart, voiceStt.status]);
+  });
 
   // 方案A：转写结果直接发送，不经 AI 润色。
-  const handleSendVoice = () => {
+  const handleSendVoice = useStableCallback(() => {
     const draft = voiceDraft.trim();
     if (
       !draft ||
@@ -2054,13 +2059,13 @@ export const VibeCodingSessionScreen: React.FC<VibeCodingSessionScreenProps> = (
         setDetailError(busyText ?? sendFailureText(error, t));
         console.warn('[vibecoding] failed to send voice prompt', error);
       });
-  };
+  });
 
   // 编辑: transfer the voice transcript into the text composer so it can be
   // revised before sending. Clears the draft (a true move, not a copy) so it
   // can't reappear when toggling back to voice mode, then switches to text mode
   // and arms a one-shot auto-focus to bring up the keyboard.
-  const handleEditVoice = () => {
+  const handleEditVoice = useStableCallback(() => {
     const draft = voiceDraft.trim();
     if (!draft) {
       // Don't silently no-op: the user tapped the edit affordance expecting
@@ -2074,7 +2079,7 @@ export const VibeCodingSessionScreen: React.FC<VibeCodingSessionScreenProps> = (
     setVoiceDraft('');
     setMode('text');
     setAutoFocusText(true);
-  };
+  });
 
   // Retry a failed-to-send user bubble directly from its affordance (never via
   // the composer input, so it can't combine with other text).
@@ -2130,7 +2135,14 @@ export const VibeCodingSessionScreen: React.FC<VibeCodingSessionScreenProps> = (
     [session, sendingMessage, transcript, appendAgentMessage, t],
   );
 
-  const handleSendText = () => {
+  // 传给 React.memo 的 MessageComposer 的 7 个事件 handler(onSendVoice /
+  // onSendText / onEditVoice / onVoiceCapture / onVoiceCaptureStart /
+  // onInterruptTurn / onDictationPressIn)一律 useStableCallback 保持引用恒定:
+  // 写成普通函数或依赖带 session 的 useCallback 时,流式期间会话每次发布新
+  // 身份它们就全部换新,memo 从不命中,1222 行的输入区随屏幕每次重渲染全量
+  // 陪跑(2026-12-15 冻屏 RCA)。函数体不变,调用时转给最近一次渲染的版本,
+  // 不存在过期闭包。
+  const handleSendText = useStableCallback(() => {
     const nextInput = inputRef.current.trim();
     const goalCommand = GOAL_UI_ENABLED && isGoalCommand(nextInput);
     const isGoalSend = goalDraftActive || session?.purpose === 'goal' || goalCommand;
@@ -2232,7 +2244,7 @@ export const VibeCodingSessionScreen: React.FC<VibeCodingSessionScreenProps> = (
     } else {
       dispatchSend();
     }
-  };
+  });
 
   const handleResolveApproval = (
     approvalId: string,
@@ -2569,7 +2581,7 @@ export const VibeCodingSessionScreen: React.FC<VibeCodingSessionScreenProps> = (
     [armDictationErrorNotice, clearDictationNotice, t, updateInput],
   );
 
-  const handleDictationPressIn = useCallback(() => {
+  const handleDictationPressIn = useStableCallback(() => {
     if (dictationRef.current.active) return;
     if (
       voiceStt.status === 'recording' ||
@@ -2624,7 +2636,7 @@ export const VibeCodingSessionScreen: React.FC<VibeCodingSessionScreenProps> = (
         dictationAppliedRef.current = false;
         armDictationErrorNotice(t('common:voice.recognizeFailed'));
       });
-  }, [voiceStt, session, project, deviceOffline, shouldDisableComposerForProvider, composerReadOnlyReason, t, handleDictationComplete, armDictationErrorNotice]);
+  });
 
   // 无活动听写会话时绝不调 voiceStt.stop()（普通点按 toggle 的松手会走到这）。
   const handleDictationPressOut = useCallback(() => {
@@ -2685,7 +2697,7 @@ export const VibeCodingSessionScreen: React.FC<VibeCodingSessionScreenProps> = (
       canSteerClaude || (tuiDrivenRunning && canSteerExternal),
     );
 
-  const handleInterruptTurn = useCallback(() => {
+  const handleInterruptTurn = useStableCallback(() => {
     if (!session || !canInterruptTurn) return;
     if (
       voiceStt.status === 'recording' ||
@@ -2710,13 +2722,7 @@ export const VibeCodingSessionScreen: React.FC<VibeCodingSessionScreenProps> = (
         );
       })
       .finally(() => setInterruptingTurn(false));
-  }, [
-    canInterruptTurn,
-    interruptAgentSession,
-    session,
-    t,
-    voiceStt,
-  ]);
+  });
 
   // ── 撤回重发（2026-11-14，对齐网页端撤回链）──────────────────────────
   // 长按用户气泡 → 「编辑并重发」：回填原文进输入框 + 顶部横幅提示编辑态；
@@ -3687,6 +3693,14 @@ export const VibeCodingSessionScreen: React.FC<VibeCodingSessionScreenProps> = (
           }}
           onMomentumScrollEnd={handleScroll}
           onContentSizeChange={(_, height) => {
+            // 首屏补齐进行中(重会话首帧按重量钳窗后逐批 prepend 旧回合):
+            // 每批都在视口上方,不走 120ms 防抖——否则每批都先露出旧回合再弹回
+            // 尾部。仍跟随尾部时立即贴底;用户已滚走(followTail=false)则不管。
+            if (initialRevealActiveRef.current && followTailRef.current) {
+              scrollViewRef.current?.scrollToEnd({ animated: false });
+              pendingScrollToEndRef.current = false;
+              return;
+            }
             // Guarded tail scroll: duplicate content-size callbacks from one
             // Fabric mount transaction (unchanged height) coalesce into the
             // already-scheduled scroll instead of arming a new native one.
