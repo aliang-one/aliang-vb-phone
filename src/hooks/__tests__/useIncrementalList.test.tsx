@@ -369,3 +369,212 @@ describe('useIncrementalList — 分批揭示', () => {
     });
   });
 });
+
+describe('useIncrementalList — 首屏重量闸(maxMountWeight)', () => {
+  type Weighted = { id: number; weight: number };
+  const weighted = (weights: number[]): Weighted[] =>
+    weights.map((weight, id) => ({ id, weight }));
+  const weightOf = (item: Weighted) => item.weight;
+  /** 每条 40:上限 80 → 首帧 2 条;旧实现(无闸)首帧就是 initialCount 条。 */
+  const heavy = (count: number) => weighted(Array.from({ length: count }, () => 40));
+  const CAP = 80;
+  type WeightedApi = ReturnType<typeof useIncrementalList<Weighted>>;
+  const mount = (
+    items: Weighted[],
+    props: { resetKey?: string; from?: 'start' | 'end'; skipWeightOf?: boolean } = {},
+  ) => {
+    let api!: WeightedApi;
+    const Harness: React.FC<{ items: Weighted[]; resetKey?: string }> = p => {
+      api = useIncrementalList(p.items, {
+        initialCount: 12,
+        step: 12,
+        from: props.from ?? 'end',
+        resetKey: p.resetKey,
+        maxMountWeight: CAP,
+        ...(props.skipWeightOf ? {} : { weightOf }),
+      });
+      return null;
+    };
+    let renderer: TestRenderer.ReactTestRenderer | undefined;
+    act(() => {
+      renderer = TestRenderer.create(<Harness items={items} resetKey={props.resetKey} />);
+    });
+    const update = (nextItems: Weighted[], resetKey?: string) => {
+      act(() => {
+        renderer!.update(<Harness items={nextItems} resetKey={resetKey} />);
+      });
+    };
+    const tick = (ms = 32) => {
+      act(() => {
+        jest.advanceTimersByTime(ms);
+      });
+    };
+    const unmount = () => {
+      act(() => {
+        renderer?.unmount();
+      });
+    };
+    return { get api() { return api; }, update, tick, unmount };
+  };
+
+  beforeEach(() => {
+    jest.useFakeTimers();
+  });
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  it('首帧只挂载重量上限内的末尾条目(旧实现:一口气 initialCount 条)', () => {
+    const h = mount(heavy(30));
+    expect(h.api.visibleCount).toBe(2);
+    expect(h.api.visibleItems.map(item => item.id)).toEqual([28, 29]);
+    h.unmount();
+  });
+
+  it('单个条目就超重时至少挂载 1 条', () => {
+    const h = mount(weighted([...Array.from({ length: 29 }, () => 10), 500]));
+    expect(h.api.visibleCount).toBe(1);
+    expect(h.api.visibleItems.map(item => item.id)).toEqual([29]);
+    h.unmount();
+  });
+
+  it('首屏之后隔一拍按重量分批补齐到 initialCount,每批挂载重量不超上限', () => {
+    const h = mount(heavy(30));
+    const steps = [h.api.visibleCount];
+    for (let i = 0; i < 8; i += 1) {
+      h.tick();
+      steps.push(h.api.visibleCount);
+    }
+    // 首帧 2 条先落地;之后每拍最多再挂 80 重量(=2 条),走到 12 条为止。
+    expect(steps).toEqual([2, 4, 6, 8, 10, 12, 12, 12, 12]);
+    expect(h.api.visibleItems.map(item => item.id)).toEqual([18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29]);
+    h.unmount();
+  });
+
+  it('重量没超上限的列表:首帧即 initialCount,不安排补齐', () => {
+    const h = mount(weighted(Array.from({ length: 30 }, () => 3)));
+    expect(h.api.visibleCount).toBe(12);
+    h.tick(32 * 10);
+    expect(h.api.visibleCount).toBe(12);
+    h.unmount();
+  });
+
+  it('列表在 reset 之后才到达:首个非空帧即受限', () => {
+    const h = mount([]);
+    expect(h.api.visibleItems).toEqual([]);
+    h.update(heavy(30));
+    expect(h.api.visibleCount).toBe(2);
+    h.tick(32 * 10);
+    expect(h.api.visibleCount).toBe(12);
+    h.unmount();
+  });
+
+  it('resetKey 变化且新列表同帧到达:同样受限', () => {
+    const h = mount(heavy(30), { resetKey: 'a' });
+    h.tick(32 * 10);
+    expect(h.api.visibleCount).toBe(12);
+    h.update(heavy(20), 'b');
+    expect(h.api.visibleCount).toBe(2);
+    expect(h.api.visibleItems.map(item => item.id)).toEqual([18, 19]);
+    h.unmount();
+  });
+
+  it('resetKey 先变而旧列表还在:等新列表到达再受限,不拿旧列表算重量', () => {
+    const a = heavy(30);
+    const h = mount(a, { resetKey: 'a' });
+    h.tick(32 * 10);
+    expect(h.api.visibleCount).toBe(12);
+    // 旧列表仍在(发布节流窗口内):只重置窗口,不按它钳。
+    h.update(a, 'b');
+    expect(h.api.visibleCount).toBe(12);
+    // 新会话是轻列表:到达时窗口回到 initialCount,不被上一轮的钳残留压小。
+    const lightB = weighted(Array.from({ length: 30 }, () => 3));
+    h.update(lightB, 'b');
+    expect(h.api.visibleCount).toBe(12);
+    h.unmount();
+  });
+
+  it('用户主动揭示不受重量闸限制', () => {
+    const h = mount(heavy(30));
+    expect(h.api.visibleCount).toBe(2);
+    act(() => {
+      h.api.showMore();
+    });
+    expect(h.api.visibleCount).toBe(14);
+    act(() => {
+      h.api.showAll();
+    });
+    expect(h.api.visibleCount).toBe(30);
+    h.unmount();
+  });
+
+  it('补齐揭示在途被「加载更早」顶掉:窗口按加载更早自己的步调增长,补齐不再插手', () => {
+    const h = mount(heavy(30));
+    h.tick();
+    expect(h.api.visibleCount).toBe(4);
+    act(() => {
+      void h.api.showMoreGradually();
+    });
+    // 加载更早每批同样受重量约束(80 = 2 条):顶掉发生在补齐第一批之后,
+    // 窗口从 4 起步,+step(12)= 6 批 → 16;之后补齐不再插手。
+    h.tick(32 * 10);
+    expect(h.api.visibleCount).toBe(16);
+    h.tick(32 * 10);
+    expect(h.api.visibleCount).toBe(16);
+    h.unmount();
+  });
+
+  it('scrubber 远跳(revealThroughGradually)每批同样受重量约束', () => {
+    const h = mount(heavy(30));
+    let settled = 0;
+    act(() => {
+      void h.api.revealThroughGradually(30, { onSettled: () => (settled += 1) });
+    });
+    const steps = [h.api.visibleCount];
+    for (let i = 0; i < 20; i += 1) {
+      h.tick();
+      steps.push(h.api.visibleCount);
+    }
+    // 每拍 +2(80 重量),不越过目标,自然收尾一次。
+    expect(steps.filter((count, index) => index > 0 && count - steps[index - 1] > 2)).toEqual([]);
+    expect(steps[steps.length - 1]).toBe(30);
+    expect(settled).toBe(1);
+    h.unmount();
+  });
+
+  it('首帧之后才卸载:补齐揭示的定时器被清掉,不报错', () => {
+    const errorSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
+    const h = mount(heavy(30));
+    h.unmount();
+    act(() => {
+      jest.advanceTimersByTime(32 * 10);
+    });
+    expect(errorSpy).not.toHaveBeenCalled();
+    errorSpy.mockRestore();
+  });
+
+  it('from:start 从头按重量截取', () => {
+    const h = mount(heavy(30), { from: 'start' });
+    expect(h.api.visibleCount).toBe(2);
+    expect(h.api.visibleItems.map(item => item.id)).toEqual([0, 1]);
+    h.unmount();
+  });
+
+  it('补齐完成后流式追加新条目:窗口保持 initialCount,不再触发闸', () => {
+    const h = mount(heavy(30));
+    h.tick(32 * 10);
+    expect(h.api.visibleCount).toBe(12);
+    h.update([...heavy(30), { id: 30, weight: 40 }]);
+    expect(h.api.visibleCount).toBe(12);
+    expect(h.api.visibleItems[h.api.visibleItems.length - 1].id).toBe(30);
+    h.tick(32 * 10);
+    expect(h.api.visibleCount).toBe(12);
+    h.unmount();
+  });
+
+  it('只给 maxMountWeight 不给 weightOf:闸不生效,行为与原实现一致', () => {
+    const h = mount(heavy(30), { skipWeightOf: true });
+    expect(h.api.visibleCount).toBe(12);
+    h.unmount();
+  });
+});

@@ -28,6 +28,14 @@ const EMPTY_TRANSCRIPT: AgentMessage[] = [];
 const EMPTY_ACTIVITY_EVENTS: StructuredActivityEvent[] = [];
 const LIVE_TRANSCRIPT_RENDER_MS = 200;
 
+/**
+ * 单次 commit 挂载的气泡数上限。回合窗口只按回合数(12)截取时,工具密集的会话
+ * 一个回合就几十个气泡,打开会话的首个 commit 同步挂载几百个气泡,JS 线程与
+ * 主线程被一次 mount 事务同时占满(2026-12-15 冻屏 RCA)。重量 = 回合内气泡数。
+ */
+export const TURN_MOUNT_WEIGHT_CAP = 80;
+const turnMountWeight = (turn: ConversationTurn) => turn.messages.length;
+
 export interface ConversationTranscriptInput {
   session: VibeCodingRun | undefined;
   targetSessionId: string | undefined;
@@ -234,6 +242,8 @@ export function useConversationTranscript(
     step: 12,
     from: 'end',
     resetKey: targetSessionId,
+    maxMountWeight: TURN_MOUNT_WEIGHT_CAP,
+    weightOf: turnMountWeight,
   });
   const agentEventList = useIncrementalList(visibleSessionEvents, {
     initialCount: 12,
