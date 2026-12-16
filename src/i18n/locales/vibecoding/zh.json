@@ -666,6 +666,17 @@
       "entryA11y": "查看后台任务",
       "countSummary": "{{active}} 个进行中 · 共 {{total}} 个",
       "empty": "本会话还没有后台任务。子 Agent 与后台执行的进度会实时出现在这里。"
+    },
+    "queue": {
+      "queueTitle": "排队中 · {{count}} 条",
+      "queuePosition": "第 {{position}} 条",
+      "queueBlockedRunFailed": "上一回合失败，队列已停住",
+      "queueBlockedRunCancelled": "上一回合已取消，队列已停住",
+      "queueBlockedRunTimedOut": "上一回合超时，队列已停住",
+      "queueBlockedUnknown": "队列已停住",
+      "queueResume": "继续",
+      "queueCancel": "取消",
+      "queueCancelAll": "全部取消"
     }
   },
   "drawing": {

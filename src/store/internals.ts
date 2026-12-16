@@ -812,6 +812,14 @@ export function serverAiSessionToVibeRun(
     latestRunId: session.latest_run_id,
     runState: session.run_state,
     runStateVersion: session.run_state_version,
+    // RUN-10:服务端队列非空才映射;空/缺键 → undefined(合并守卫按「缺键保存量」
+    // 处理,与 approvalMode 同款——否则列表/状态类快照会把队列洗空)。
+    pendingMessageQueue: session.pending_message_queue?.length
+      ? session.pending_message_queue.map(m => ({
+          id: m.id, content: m.content, mode: m.mode,
+          createdAt: m.created_at, blockedReason: m.blocked_reason,
+        }))
+      : undefined,
     turnDelivery: session.turn_pipeline ? {
       messageId: session.turn_pipeline.message_id,
       deviceReceived: Boolean(session.turn_pipeline.agent_received_at),
@@ -1306,6 +1314,12 @@ export function mergeVibeRunSnapshot(
     // 显式值(桌面切回默认),照常覆盖传播,不会被困在旧挡位(2026-11-09 评审
     // 修正的另一半——归一化层已保证 '' 三态保留,见 serverAiSessionToVibeRun)。
     approvalMode: incoming.approvalMode ?? existing.approvalMode,
+    // RUN-10 队列守卫:服务端非空才下发(映射层 undefined = 缺键/空)。有 run 状态
+    // 版本权威的快照才允许整体替换(队列增删都伴随 runStateVersion 或显式
+    // 队列变更);列表/改名/打断类快照(无版本权威)不许把队列洗空。
+    pendingMessageQueue: incomingHasVersionAuthority
+      ? incoming.pendingMessageQueue
+      : (incoming.pendingMessageQueue ?? existing.pendingMessageQueue),
     optimisticRunPending:
       existing.optimisticRunPending &&
       (rejectIncomingState || !incomingHasVersionAuthority),

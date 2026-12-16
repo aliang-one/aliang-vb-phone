@@ -98,6 +98,7 @@ import { touchAsset, type LocalAsset } from '../../services/attachmentLibrary';
 import { IconBadge, IconName } from '../../components/visual/IconBadge';
 import type {
   AgentBudgetInfo,
+  PendingMessage,
   StructuredActivityEvent,
   VibeCodingRun,
 } from '../../data/platformModels';
@@ -167,7 +168,8 @@ import { useSessionDetailLoader } from './useSessionDetailLoader';
 import { useSessionCatchUp } from './useSessionCatchUp';
 import { useForegroundReconciliation } from '../../hooks/useForegroundReconciliation';
 import { useTranscriptCacheHydration } from './useTranscriptCacheHydration';
-import { fetchAiSession } from '../../api/sessions';
+import { cancelPendingMessageQueue, fetchAiSession, resumePendingMessageQueue } from '../../api/sessions';
+import { PendingMessageQueueBar } from '../../components/vibecoding/PendingMessageQueueBar';
 import { useConversationScrollController } from './useConversationScrollController';
 import { useConversationTranscript } from './useConversationTranscript';
 import { usePublishedVibeRun } from './usePublishedVibeRun';
@@ -228,6 +230,7 @@ const AUTO_REFRESH_COOLDOWN_MS = 30_000;
 // and code blocks fatigue past ~800pt).
 const SESSION_COLUMN_MAX = 800;
 const EMPTY_ACTIVITY_EVENTS: StructuredActivityEvent[] = [];
+const EMPTY_PENDING_QUEUE: PendingMessage[] = [];
 // 后台任务面板的空态共享引用：避免每次 memo 重建新数组引发下游比较抖动。
 const EMPTY_SUBAGENT_EVENTS: SubagentTaskEvent[] = [];
 
@@ -726,6 +729,34 @@ export const VibeCodingSessionScreen: React.FC<VibeCodingSessionScreenProps> = (
 
   // ----- 长按听写（光标处实时插入，spec 2026-11-05）-----
   const composerRef = useRef<MessageComposerHandle | null>(null);
+  // RUN-10 队列操作：resume/cancel 走 REST，成功后重拉会话详情让服务端下发的
+  // pending_message_queue 落到 store（本地不做乐观增删——队列真值在服务端）。
+  const [queueActionBusy, setQueueActionBusy] = useState(false);
+  const pendingMessageQueue = session?.pendingMessageQueue ?? EMPTY_PENDING_QUEUE;
+  const handleQueueResume = useCallback(async () => {
+    if (!session || queueActionBusy) return;
+    setQueueActionBusy(true);
+    try {
+      await resumePendingMessageQueue(session.id);
+      await fetchAiSession(session.id, { refresh: true });
+    } catch {
+      /* 失败留原地，下一次快照/重拉对账 */
+    } finally {
+      setQueueActionBusy(false);
+    }
+  }, [session, queueActionBusy]);
+  const handleQueueCancel = useCallback(async (queuedId?: string) => {
+    if (!session || queueActionBusy) return;
+    setQueueActionBusy(true);
+    try {
+      await cancelPendingMessageQueue(session.id, queuedId);
+      await fetchAiSession(session.id, { refresh: true });
+    } catch {
+      /* 失败留原地 */
+    } finally {
+      setQueueActionBusy(false);
+    }
+  }, [session, queueActionBusy]);
   // TextInput 最新选区（ref 不进 state：每次按键都会变，进 state 会多一帧渲染）。
   const composerSelectionRef = useRef<{ start: number; end: number } | null>(null);
   // 听写会话（ref：partial 逐条更新，进 state 会拖累流式渲染）。
@@ -4918,6 +4949,13 @@ export const VibeCodingSessionScreen: React.FC<VibeCodingSessionScreenProps> = (
               {t(deliveryLabel)}
             </Text>
           ) : null}
+          {/* RUN-10：服务端待派发队列条（会话忙时发的下一条按序排在这里）。 */}
+          <PendingMessageQueueBar
+            queue={pendingMessageQueue}
+            onResume={handleQueueResume}
+            onCancel={handleQueueCancel}
+            disabled={queueActionBusy}
+          />
           {/* 已选素材停在输入框正上方：发送前随时可删，发送成功才清空。 */}
           <AttachmentChips
             assets={pendingAssets}

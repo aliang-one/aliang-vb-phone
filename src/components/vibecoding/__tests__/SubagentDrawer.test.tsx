@@ -49,10 +49,11 @@ async function flush() {
   await act(async () => {});
 }
 
-function collectTexts(root: TestRenderer.ReactTestInstance | TestRenderer.ReactTestRenderer): string[] {
+type TextNode = { props: { children?: unknown } };
+function collectTexts(root: TestRenderer.ReactTestRenderer): string[] {
   const texts: string[] = [];
-  root.root.findAllByType('Text' as never).forEach(node => {
-    const { children } = node.props as { children?: unknown };
+  root.root.findAllByType('Text' as never).forEach((node: TestRenderer.ReactTestInstance) => {
+    const { children } = (node as unknown as TextNode).props;
     if (typeof children === 'string') texts.push(children);
   });
   return texts;
@@ -115,7 +116,7 @@ describe('SubagentDrawer 详情按需拉取', () => {
   it('SUB-17:轮询刷新期间保留已显示的工具轨迹,不闪回 spinner', async () => {
     jest.useFakeTimers();
     try {
-      let resolveSecond!: (v: { text: string; truncated: boolean; tools: never[] }) => void;
+      let resolveSecond!: (v: { text: string; truncated: boolean; tools: Array<{ tool: string; summary: string; is_error: boolean }> }) => void;
       fetchMock.mockResolvedValueOnce({
         text: '', truncated: false,
         tools: [{ tool: 'Bash', summary: 'echo first', is_error: false }],

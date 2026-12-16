@@ -352,6 +352,15 @@ export interface VibeRunDiagnostics {
   reason?: string;
 }
 
+/** RUN-10：服务端待派发消息队列的一条（与 PhoneServer QueuedMessage 同构，snake→camel）。 */
+export interface PendingMessage {
+  id: string;
+  content: string;
+  mode: 'voice' | 'text';
+  createdAt: string;
+  blockedReason?: string;
+}
+
 export interface VibeCodingRun {
   id: string;
   title: string;
@@ -383,6 +392,12 @@ export interface VibeCodingRun {
     | 'timed_out';
   /** Monotonic server-owned state version; wall-clock timestamps never replace it. */
   runStateVersion?: number;
+  /**
+   * RUN-10：服务端待派发消息队列（会话忙时手机发的下一条）。服务端只在非空
+   * 时下发；派发成功后条目从队列移除。blockedReason 非空 = 回合失败后停住，
+   * 等用户手动继续或取消。
+   */
+  pendingMessageQueue?: PendingMessage[];
   turnDelivery?: {
     messageId: string;
     deviceReceived: boolean;

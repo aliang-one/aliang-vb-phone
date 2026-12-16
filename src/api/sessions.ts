@@ -180,6 +180,9 @@ export interface ServerAiSession {
     | 'failed'
     | 'cancelled'
     | 'timed_out';
+  pending_message_queue?: Array<{
+    id: string; content: string; mode: 'voice' | 'text'; created_at: string; blocked_reason?: string;
+  }>;
   run_state_version?: number;
   turn_pipeline?: {
     message_id: string;
@@ -418,6 +421,17 @@ export interface ServerTerminalCommandResult {
 }
 
 // AI Sessions
+
+/** RUN-10 队列操作：resume 解锁队首（空闲则立即派发）；cancel 按 id 或整队。 */
+export const resumePendingMessageQueue = (sessionId: string): Promise<{ session: ServerAiSession; changed: boolean }> =>
+  apiPost<{ session: ServerAiSession; changed: boolean }>(
+    `/api/ai/sessions/${encodeURIComponent(sessionId)}/queue/resume`, {});
+export const cancelPendingMessageQueue = (
+  sessionId: string, queuedId?: string,
+): Promise<{ session: ServerAiSession; changed: boolean }> =>
+  apiPost<{ session: ServerAiSession; changed: boolean }>(
+    `/api/ai/sessions/${encodeURIComponent(sessionId)}/queue/cancel`,
+    queuedId ? { queued_id: queuedId } : {});
 
 export const fetchAiSessions = (): Promise<ServerAiSession[]> =>
   apiGet<ServerAiSession[]>('/api/ai/sessions');

@@ -666,6 +666,17 @@
       "entryA11y": "View background tasks",
       "countSummary": "{{active}} active · {{total}} total",
       "empty": "No background tasks in this session yet. Subagent and background execution progress will appear here live."
+    },
+    "queue": {
+      "queueTitle": "Queued · {{count}}",
+      "queuePosition": "#{{position}}",
+      "queueBlockedRunFailed": "Previous turn failed; queue is paused",
+      "queueBlockedRunCancelled": "Previous turn was cancelled; queue is paused",
+      "queueBlockedRunTimedOut": "Previous turn timed out; queue is paused",
+      "queueBlockedUnknown": "Queue is paused",
+      "queueResume": "Resume",
+      "queueCancel": "Cancel",
+      "queueCancelAll": "Cancel all"
     }
   },
   "drawing": {

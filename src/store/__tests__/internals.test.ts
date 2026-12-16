@@ -1391,3 +1391,57 @@ describe('mergeAgentMessages — 心跳快照对象身份(2026-10-26 卡顿审�
     expect(merged[0]).toBe(incoming[0]);
   });
 });
+
+describe('RUN-10 pendingMessageQueue:服务端队列映射与合并守卫', () => {
+  const baseSnapshot = (over: Record<string, unknown> = {}) => ({
+    session_id: 's1', kind: 'ai', user_id: 'u1', device_id: 'd1',
+    status: 'running', mode: 'vibe', provider: 'claude',
+    created_at: '2026-01-01T00:00:00Z', last_active_at: '2026-01-01T00:00:00Z',
+    ...over,
+  }) as unknown as PlatformAiSessionSnapshot;
+
+  it('服务端非空队列 → 映射成 pendingMessageQueue(snake→camel)', () => {
+    const run = serverAiSessionToVibeRun(baseSnapshot({
+      run_state: 'running', run_state_version: 3,
+      pending_message_queue: [
+        { id: 'qm_1', content: '第二条', mode: 'text', created_at: '2026-01-01T00:00:01Z' },
+        { id: 'qm_2', content: '第三条', mode: 'text', created_at: '2026-01-01T00:00:02Z', blocked_reason: 'run_failed' },
+      ],
+    }), [], []);
+    expect(run.pendingMessageQueue).toEqual([
+      { id: 'qm_1', content: '第二条', mode: 'text', createdAt: '2026-01-01T00:00:01Z', blockedReason: undefined },
+      { id: 'qm_2', content: '第三条', mode: 'text', createdAt: '2026-01-01T00:00:02Z', blockedReason: 'run_failed' },
+    ]);
+  });
+
+  it('服务端空/缺键 → undefined(不是空数组,让合并守卫按缺键处理)', () => {
+    const run = serverAiSessionToVibeRun(baseSnapshot({ pending_message_queue: [] }), [], []);
+    expect(run.pendingMessageQueue).toBeUndefined();
+    const run2 = serverAiSessionToVibeRun(baseSnapshot({}), [], []);
+    expect(run2.pendingMessageQueue).toBeUndefined();
+  });
+
+  it('合并守卫:无版本权威的快照(列表/改名)不把队列洗空', () => {
+    const existing = makeRun({
+      id: 's1', status: 'running', lastActivityMs: 200,
+      pendingMessageQueue: [{ id: 'qm_1', content: '第二条', mode: 'text', createdAt: 't' }],
+    });
+    const incoming = makeRun({ id: 's1', status: 'running', lastActivityMs: 200 }); // 无 pendingMessageQueue
+    const out = mergeVibeRunSnapshot(existing, incoming);
+    expect(out.pendingMessageQueue).toHaveLength(1);
+  });
+
+  it('合并守卫:有版本权威的快照(队列变更)允许替换/清空', () => {
+    const existing = makeRun({
+      id: 's1', status: 'running', lastActivityMs: 200,
+      pendingMessageQueue: [{ id: 'qm_1', content: '第二条', mode: 'text', createdAt: 't' }],
+    });
+    const incoming = makeRun({
+      id: 's1', status: 'running', lastActivityMs: 300,
+      runState: 'running', runStateVersion: 5,
+      pendingMessageQueue: undefined, // 派发完成,服务端不再下发
+    });
+    const out = mergeVibeRunSnapshot(existing, incoming);
+    expect(out.pendingMessageQueue).toBeUndefined();
+  });
+});
