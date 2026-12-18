@@ -69,3 +69,41 @@ export async function saveDownloadedFile({
     await ReactNativeBlobUtil.fs.unlink(target).catch(() => {});
   }
 }
+
+/**
+ * LAN 直连落盘(NET-06):字节已在内存(dialAndFetch 读完整响应),直接写
+ * 本地。Android 写入 DownloadManager 目录(与 COS 路径同目录、同通知);
+ * iOS 写 CacheDir 后走系统 share sheet(与 COS 路径完全一致,用户选
+ * 「存储到文件」)。写入失败抛,调用方回落 COS url 路径。
+ */
+export async function saveLanDirectBytes({
+  base64,
+  filename,
+  mime,
+}: {
+  /** 文件内容的 base64(dialAndFetch 直接透传原生 readAll 的输出,不再转码)。 */
+  base64: string;
+  filename: string;
+  mime?: string;
+}): Promise<void> {
+  const mimeOrFallback = mime ?? FALLBACK_MIME;
+  const safeFilename = filename.replace(/[/\\]/g, '_');
+  if (Platform.OS === 'android') {
+    const dir = ReactNativeBlobUtil.fs.dirs.DownloadDir;
+    const target = `${dir}/${safeFilename}`;
+    await ReactNativeBlobUtil.fs.writeFile(target, base64, 'base64');
+    return;
+  }
+  const target = `${ReactNativeBlobUtil.fs.dirs.CacheDir}/${safeFilename}`;
+  try {
+    await ReactNativeBlobUtil.fs.writeFile(target, base64, 'base64');
+    await Share.open({
+      url: `file://${target}`,
+      type: mimeOrFallback,
+      subject: filename,
+      failOnCancel: false,
+    });
+  } finally {
+    await ReactNativeBlobUtil.fs.unlink(target).catch(() => {});
+  }
+}

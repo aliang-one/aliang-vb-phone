@@ -1,0 +1,24 @@
+{
+  "$schema": "https://nitro.margelo.com/nitro.schema.json",
+  "cxxNamespace": ["aliang", "tls"],
+  "ios": {
+    "iosModuleName": "AliangTlsPinned"
+  },
+  "android": {
+    "androidNamespace": ["aliang", "tls"],
+    "androidCxxLibName": "AliangTlsPinned"
+  },
+  "autolinking": {
+    "TlsPinnedClient": {
+      "ios": {
+        "language": "swift",
+        "implementationClassName": "HybridTlsPinnedClient"
+      },
+      "android": {
+        "language": "kotlin",
+        "implementationClassName": "HybridTlsPinnedClient"
+      }
+    }
+  },
+  "ignorePaths": ["**/node_modules"]
+}

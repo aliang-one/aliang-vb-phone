@@ -31,7 +31,8 @@ import type {
 } from '../../store/types';
 import { useToastStore } from '../../store/toastStore';
 import { completeProjectFileDownload } from '../../api/projects';
-import { saveDownloadedFile } from '../../services/fileDownloadSave';
+import { saveDownloadedFile, saveLanDirectBytes } from '../../services/fileDownloadSave';
+import { dialAndFetch, shouldAttemptLanDirect, type LanDirectCandidate } from '../../services/lanDirectDownload';
 import { LoadMoreRow } from '../../components/shared/LoadMoreRow';
 import { BottomSheet } from '../../components/shared/BottomSheet';
 import { FileLongPressMenu } from '../../components/projects/FileLongPressMenu';
@@ -82,6 +83,8 @@ export interface AutoSaveTarget {
   requestId: string;
   filename: string;
   url: string;
+  /** NET-06 LAN 直连候选;有则先试直连,失败回落 url。 */
+  lanCandidate?: LanDirectCandidate;
 }
 
 /**
@@ -104,10 +107,10 @@ export function resolveAutoSaveTarget(
   handledRequestId: string | null,
 ): AutoSaveTarget | null {
   if (phase !== 'ready' || !active) return null;
-  const { projectId, requestId, filename, url } = active;
+  const { projectId, requestId, filename, url, lanCandidate } = active;
   if (!requestId || !url) return null;
   if (handledRequestId === requestId) return null;
-  return { projectId, requestId, filename, url };
+  return { projectId, requestId, filename, url, lanCandidate };
 }
 
 interface FileErrorMessage {
@@ -441,7 +444,7 @@ export const FileBrowserScreen: React.FC = () => {
     );
     if (!target) return;
     handledSaveRequestRef.current = target.requestId;
-    const { projectId, requestId, filename, url } = target;
+    const { projectId, requestId, filename, url, lanCandidate } = target;
     markSaving();
     const reportSave = fileDownloadActive?.operationId
       ? (progress: { received_bytes?: number; failed?: true }) => {
@@ -451,7 +454,29 @@ export const FileBrowserScreen: React.FC = () => {
         }
       : undefined;
     reportSave?.({});
-    saveDownloadedFile({ url, filename, onProgress: reportSave ? bytes => reportSave({ received_bytes: bytes }) : undefined })
+    const saveViaCos = () =>
+      saveDownloadedFile({
+        url,
+        filename,
+        onProgress: reportSave ? bytes => reportSave({ received_bytes: bytes }) : undefined,
+      });
+    // NET-06:有合法 LAN 候选且原生拨号腿可用 → 先直连拉流落盘;任一步失败
+    // (含钉扎不符)回落 COS url。maxBytes 取服务端 capability 的硬上限。
+    const maxBytes = useControlCenterStore.getState().fileDownloadCapability?.max_bytes ?? 0;
+    const lanFirst =
+      lanCandidate !== undefined &&
+      maxBytes > 0 &&
+      shouldAttemptLanDirect({ state: 'ready', direct_candidates: [lanCandidate] });
+    const runSave = (): Promise<void> => {
+      if (!lanFirst || !lanCandidate) return saveViaCos();
+      return dialAndFetch(lanCandidate, maxBytes)
+        .then(result => saveLanDirectBytes({ base64: result.base64, filename }))
+        .catch(lanError => {
+          console.warn('[NET-06] lan_direct failed, falling back to COS:', lanError);
+          return saveViaCos();
+        });
+    };
+    runSave()
       .then(() => {
         if (useControlCenterStore.getState().fileDownloadActive?.requestId !== requestId) return; // 取消/重置后不再惊扰 UI
         markDone();

@@ -168,6 +168,8 @@ export interface PlatformFileDownloadStatus {
   url?: string;
   expiresAt?: string;
   reason?: string;
+  /** NET-06:由 REST reconcile 路径解析后挂上(WS 推送不携带候选)。 */
+  lanCandidate?: import('./lanDirectDownload').LanDirectCandidate;
 }
 
 /**

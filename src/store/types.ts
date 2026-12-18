@@ -380,6 +380,8 @@ export interface ActiveDownload {
   uploadedBytes: number;
   url?: string;
   reason?: string;
+  /** NET-06 LAN 直连候选(服务端 download+ready 才携带);缺省走 COS。 */
+  lanCandidate?: import('../services/lanDirectDownload').LanDirectCandidate;
 }
 
 /**

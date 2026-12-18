@@ -21,7 +21,7 @@
 import { Platform } from 'react-native';
 import ReactNativeBlobUtil from 'react-native-blob-util';
 import Share from 'react-native-share';
-import { saveDownloadedFile } from '../fileDownloadSave';
+import { saveDownloadedFile, saveLanDirectBytes } from '../fileDownloadSave';
 
 // The factories below must be self-contained (every jest.fn created inside
 // them): babel-jest hoists jest.mock above the imports, so the factories run
@@ -32,12 +32,18 @@ jest.mock('react-native-blob-util', () => {
   const fetchMock = jest.fn(() => Promise.resolve(undefined));
   const configMock = jest.fn(() => ({ fetch: fetchMock }));
   const unlinkMock = jest.fn(() => Promise.resolve(undefined));
+  const writeFileMock = jest.fn(() => Promise.resolve(undefined));
+  const DOWNLOAD_DIR = '/tmp/rnbu/downloads';
   return {
     __esModule: true,
     default: {
       config: configMock,
-      fs: { unlink: unlinkMock, dirs: { CacheDir: CACHE_DIR } },
-      __mocks: { fetchMock, configMock, unlinkMock, CACHE_DIR },
+      fs: {
+        unlink: unlinkMock,
+        writeFile: writeFileMock,
+        dirs: { CacheDir: CACHE_DIR, DownloadDir: DOWNLOAD_DIR },
+      },
+      __mocks: { fetchMock, configMock, unlinkMock, writeFileMock, CACHE_DIR, DOWNLOAD_DIR },
     },
   };
 });
@@ -53,10 +59,12 @@ interface RnbuMocks {
   fetchMock: jest.Mock;
   configMock: jest.Mock;
   unlinkMock: jest.Mock;
+  writeFileMock: jest.Mock;
   CACHE_DIR: string;
+  DOWNLOAD_DIR: string;
 }
 
-const { fetchMock, configMock, unlinkMock, CACHE_DIR } = (
+const { fetchMock, configMock, unlinkMock, writeFileMock, CACHE_DIR, DOWNLOAD_DIR } = (
   ReactNativeBlobUtil as unknown as { __mocks: RnbuMocks }
 ).__mocks;
 const shareOpenMock = Share.open as jest.Mock;
@@ -225,5 +233,44 @@ describe('saveDownloadedFile', () => {
         }),
       }),
     );
+  });
+});
+
+// NET-06:LAN 直连字节落盘。契约:base64 原样写入(不转码,二进制不损坏);
+// Android 落 DownloadDir 且不走 Share;iOS 落 CacheDir + Share.open + unlink。
+describe('saveLanDirectBytes', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    (Platform as { OS: string }).OS = ORIGINAL_OS;
+  });
+
+  afterAll(() => {
+    (Platform as { OS: string }).OS = ORIGINAL_OS;
+  });
+
+  it('android: base64 原样写 DownloadDir,不经 Share', async () => {
+    (Platform as { OS: string }).OS = 'android';
+    const base64 = Buffer.from([0x00, 0x01, 0xff, 0xfe, 0x41]).toString('base64');
+    await saveLanDirectBytes({ base64, filename: 'blob.bin' });
+    expect(writeFileMock).toHaveBeenCalledWith(`${DOWNLOAD_DIR}/blob.bin`, base64, 'base64');
+    expect(shareOpenMock).not.toHaveBeenCalled();
+    expect(unlinkMock).not.toHaveBeenCalled();
+  });
+
+  it('ios: base64 原样写 CacheDir + Share.open + 清理', async () => {
+    (Platform as { OS: string }).OS = 'ios';
+    const base64 = Buffer.from('hello').toString('base64');
+    await saveLanDirectBytes({ base64, filename: 'note.txt', mime: 'text/plain' });
+    expect(writeFileMock).toHaveBeenCalledWith(`${CACHE_DIR}/note.txt`, base64, 'base64');
+    expect(shareOpenMock).toHaveBeenCalledWith(expect.objectContaining({
+      url: `file://${CACHE_DIR}/note.txt`, type: 'text/plain', failOnCancel: false,
+    }));
+    expect(unlinkMock).toHaveBeenCalledWith(`${CACHE_DIR}/note.txt`);
+  });
+
+  it('文件名分隔符被压平', async () => {
+    (Platform as { OS: string }).OS = 'android';
+    await saveLanDirectBytes({ base64: 'AA==', filename: 'a/b\\c.txt' });
+    expect(writeFileMock).toHaveBeenCalledWith(`${DOWNLOAD_DIR}/a_b_c.txt`, 'AA==', 'base64');
   });
 });

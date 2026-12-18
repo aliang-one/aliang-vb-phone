@@ -12,15 +12,13 @@
 // 是源设备 ssh_ingress…… 不——是源设备协商现签证书的 sha256;拨号侧必须
 // 指纹钉扎(InsecureSkipVerify+手动比对),宁拒不同。
 //
-// ⚠️ 拨号腿本文件刻意不实现:RN 侧没有任何 TLS socket 能力(全仓无
-// tcp/tls 原生依赖,2026-11-17 侦察定谳)。两条落地路线待拍板+真机验证:
-//   a) react-native-tcp-socket 的 TLS connect(legacy 模块,Bridgeless 下
-//      有 NativeEventEmitter 噪声先例,patch-package 通道已备);
-//      指纹钉扎能力需读其源码另行确认,未证实前不得接线。
-//   b) 自写 Nitro TLS 拨号模块(仓库已验证的新架构路径是 NitroModules)。
-// 在任一路线落地并通过真机 smoke(本地网络权限弹窗 + 同 WiFi 传输)之前,
-// lanDirectDialAvailable() 恒 false —— 本模块的全部行为 = 解析 + 放行
-// 判定,真实下载恒走既有 COS blob-util 路径(现链路零改动)。
+// 拨号腿 = 路线 b(自写 Nitro TLS 模块 modules/aliang-tls-pinned),钉扎在原生:
+// connect(host, port, fingerprint) 握手后取 leaf 证书 DER 算 SHA256 比对,
+// 不符立即关闭并抛 fingerprint_mismatch,JS 拿不到绕过口。协议(hello 行
+// {token, transfer_id}\n → 首行元数据 JSON → 文件流)在本文件 dialAndFetch 拼。
+// 任一步失败(含钉扎不符)一律回落 COS(blob-util 既有路径)。
+
+import { getTlsPinnedClient } from 'aliang-tls-pinned';
 
 export interface LanDirectCandidate {
   type: string;
@@ -74,16 +72,105 @@ export function parseLanCandidate(status: FileDownloadLanStatus | null | undefin
   return null;
 }
 
-/** 拨号腿能力闸:原生 TLS socket 模块未接入前恒 false(见文件头路线拍板)。
- * 接线后此处改为探测原生模块注入(try NativeModules 判空)。 */
-export function lanDirectDialAvailable(): boolean {
-  return false;
-}
-
 /** 放行判定:ready 态 + 候选合法 + 拨号腿可用。任一不满足 = 走 COS
  * (blob-util 既有路径,零改动)。 */
 export function shouldAttemptLanDirect(status: FileDownloadLanStatus | null | undefined): boolean {
   if (!status || status.state !== 'ready') return false;
   if (!lanDirectDialAvailable()) return false;
   return parseLanCandidate(status) !== null;
+}
+
+// ---------------------------------------------------------------------------
+// 拨号腿(NET-06 分片 2):原生 Nitro TLS 模块 connect → hello → readAll,
+// 协议在 JS 拼。失败(含钉扎不符)一律抛,调用方回落 COS。
+// ---------------------------------------------------------------------------
+
+/** 拨号腿能力闸:原生 HybridObject 存在即可用(Jest/未编译进 app 时为 false)。 */
+export function lanDirectDialAvailable(): boolean {
+  return getTlsPinnedClient() !== null;
+}
+
+/** 一次 LAN 直连拉流的结果。 */
+export interface LanDirectFetchResult {
+  /** 文件内容(元数据行之后)的 base64——直接透传原生 readAll,落盘不再转码。 */
+  base64: string;
+  /** agent 首行元数据里的 size(缺省 0)。 */
+  declaredSize: number;
+}
+
+/** hello 行 ≤30s TTL 的短票 + transfer_id,换 agent 侧一次性 listener。 */
+function buildHelloLine(candidate: LanDirectCandidate): string {
+  return `${JSON.stringify({ token: candidate.token, transfer_id: candidate.transfer_id })}\n`;
+}
+
+/** 首行 JSON 元数据,剩余即文件内容。元数据畸形 → 抛(回落 COS)。 */
+function splitMetadataAndBody(raw: Uint8Array): LanDirectFetchResult {
+  let newline = -1;
+  for (let i = 0; i < raw.length; i += 1) {
+    if (raw[i] === 0x0a) {
+      newline = i;
+      break;
+    }
+  }
+  if (newline < 0) throw new Error('lan_direct: metadata line missing');
+  const metaLine = new TextDecoder().decode(raw.slice(0, newline));
+  let meta: Record<string, unknown>;
+  try {
+    meta = JSON.parse(metaLine) as Record<string, unknown>;
+  } catch {
+    throw new Error('lan_direct: metadata line not JSON');
+  }
+  const size = typeof meta.size === 'number' && Number.isFinite(meta.size) && meta.size >= 0
+    ? meta.size
+    : 0;
+  // 元数据行之后的字节原样切片;base64 由原始 readAll 输出按字节边界重切
+  // (atob→bytes 的往返在元数据行已做过一次,这里直接复用切片结果重新编码)。
+  const body = raw.slice(newline + 1);
+  let binary = '';
+  const CHUNK = 0x8000;
+  for (let i = 0; i < body.length; i += CHUNK) {
+    binary += String.fromCharCode(...body.subarray(i, i + CHUNK));
+  }
+  return { base64: btoa(binary), declaredSize: size };
+}
+
+function base64ToBytes(base64: string): Uint8Array {
+  const binary = atob(base64);
+  const out = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) out[i] = binary.charCodeAt(i);
+  return out;
+}
+
+/**
+ * LAN 直连拉流:connect(钉扎)→ send hello → readAll → 拆元数据行。
+ * 任何一步失败都抛;调用方负责回落 COS。maxBytes 兜底 readAll 内存上限
+ * (元数据行 + 文件;取声明 size 的上浮或服务端 capability 的硬上限)。
+ */
+export async function dialAndFetch(
+  candidate: LanDirectCandidate,
+  maxBytes: number,
+): Promise<LanDirectFetchResult> {
+  const client = getTlsPinnedClient();
+  if (!client) throw new Error('lan_direct: native module unavailable');
+  if (maxBytes <= 0) throw new Error('lan_direct: maxBytes must be positive');
+
+  const colon = candidate.addr.lastIndexOf(':');
+  const host = candidate.addr.slice(0, colon);
+  const port = Number(candidate.addr.slice(colon + 1));
+
+  let connectionId: string | null = null;
+  try {
+    connectionId = client.connect(host, port, candidate.fingerprint);
+    client.send(connectionId, btoa(buildHelloLine(candidate)));
+    const raw = base64ToBytes(client.readAll(connectionId, maxBytes));
+    return splitMetadataAndBody(raw);
+  } finally {
+    if (connectionId !== null) {
+      try {
+        client.close(connectionId);
+      } catch {
+        // close 失败不影响结果;连接会被 agent 侧 TTL 收摊。
+      }
+    }
+  }
 }

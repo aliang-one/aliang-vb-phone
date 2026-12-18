@@ -6,6 +6,7 @@ import {
   type FileDownloadStatus,
 } from '../../api/projects';
 import { ApiResponseError } from '../../api/client';
+import { parseLanCandidate, type LanDirectCandidate } from '../../services/lanDirectDownload';
 import type { PlatformFileDownloadStatus } from '../../services/platformTransport';
 import type { ActiveDownload, ControlCenterState, FileDownloadPhase } from '../types';
 
@@ -49,6 +50,7 @@ const toEventPayload = (
   url: status.url,
   expiresAt: status.expires_at,
   reason: status.reason,
+  lanCandidate: parseLanCandidate(status) ?? undefined,
 });
 
 export const createFileDownloadSlice: StateCreator<
@@ -93,6 +95,7 @@ export const createFileDownloadSlice: StateCreator<
             uploadedBytes: status.uploaded_bytes ?? 0,
             url: status.url,
             reason: status.reason,
+            lanCandidate: parseLanCandidate(status) ?? undefined,
           },
           fileDownloadPhase: phaseFromStatus(status.state),
         };
@@ -148,6 +151,7 @@ export const createFileDownloadSlice: StateCreator<
         url: download.url ?? active.url,
         operationId: download.operationId ?? active.operationId,
         reason: download.reason ?? active.reason,
+        lanCandidate: download.lanCandidate ?? active.lanCandidate,
       },
       fileDownloadPhase: holding ? current : nextPhase,
     });
