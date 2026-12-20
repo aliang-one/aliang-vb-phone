@@ -304,6 +304,40 @@ describe('refreshStatus (REST reconcile)', () => {
     expect(state().fileDownloadActive?.url).toBe('https://cos.example.com/main.ts?sign=y');
   });
 
+  // NET-06:候选只进 status GET。save 闸要等这次对账把「有/无候选」定下来。
+  it('parses the lan candidate from the status GET and releases the save gate', async () => {
+    await seedActive();
+    const candidate = {
+      type: 'lan_direct', addr: '192.168.1.10:45678', token: 'tok',
+      transfer_id: 'rq-1', expires_at: '2026-12-19T00:00:30Z', fingerprint: 'ab'.repeat(32),
+    };
+    mockedFetch.mockResolvedValue({
+      request_id: 'rq-1',
+      state: 'ready',
+      url: 'https://cos.example.com/main.ts?sign=y',
+      direct_candidates: [candidate],
+    });
+
+    await state().refreshStatus();
+
+    expect(state().fileDownloadActive?.lanCandidate).toEqual(candidate);
+    expect(state().fileDownloadActive?.lanCandidateResolved).toBe(true);
+  });
+
+  it('releases the save gate even when the status GET carries no candidate', async () => {
+    await seedActive();
+    mockedFetch.mockResolvedValue({
+      request_id: 'rq-1',
+      state: 'ready',
+      url: 'https://cos.example.com/main.ts?sign=y',
+    });
+
+    await state().refreshStatus();
+
+    expect(state().fileDownloadActive?.lanCandidate).toBeUndefined();
+    expect(state().fileDownloadActive?.lanCandidateResolved).toBe(true);
+  });
+
   it('resets on 404 — the request died with a server restart', async () => {
     await seedActive();
     mockedFetch.mockRejectedValue(new ApiResponseError('download not found', 404));
@@ -322,6 +356,54 @@ describe('refreshStatus (REST reconcile)', () => {
 
     expect(state().fileDownloadPhase).toBe('uploading');
     expect(state().fileDownloadActive).not.toBeNull();
+    // uploading 态的对账失败不放行 save 闸——等 ready 事件到了再对账一次。
+    expect(state().fileDownloadActive?.lanCandidateResolved).toBeUndefined();
+  });
+
+  // NET-06:候选只进 status GET,而 getStatus 只在 ready 态协商。ready 事件
+  // 到达后必须主动再对账一次,否则候选永远拿不到(全走 COS)。
+  it('re-reconciles once when the ready event arrives without a settled candidate', async () => {
+    // seedActive 走 startDownload:202 后紧跟一次对账(uploading,不协商)
+    mockedFetch.mockResolvedValueOnce({ request_id: 'rq-1', state: 'uploading' });
+    await seedActive();
+    expect(state().fileDownloadPhase).toBe('uploading');
+    expect(state().fileDownloadActive?.lanCandidateResolved).toBeUndefined();
+    expect(mockedFetch).toHaveBeenCalledTimes(1);
+
+    // ready 事件(WS 推送,不带候选)→ 应触发第二次对账,这次 getStatus 会协商
+    const candidate = {
+      type: 'lan_direct', addr: '192.168.1.10:45678', token: 'tok',
+      transfer_id: 'rq-1', expires_at: '2026-12-20T00:00:30Z', fingerprint: 'ab'.repeat(32),
+    };
+    mockedFetch.mockResolvedValueOnce({
+      request_id: 'rq-1', state: 'ready', url: 'https://cos.example.com/x',
+      direct_candidates: [candidate],
+    });
+    state().handleFileDownloadEvent({
+      requestId: 'rq-1', state: 'ready', url: 'https://cos.example.com/x',
+    });
+    await new Promise(r => setTimeout(r, 0));
+
+    expect(mockedFetch).toHaveBeenCalledTimes(2);
+    expect(state().fileDownloadPhase).toBe('ready');
+    expect(state().fileDownloadActive?.lanCandidate).toEqual(candidate);
+    expect(state().fileDownloadActive?.lanCandidateResolved).toBe(true);
+  });
+
+  it('does not re-reconcile once the candidate is already settled', async () => {
+    mockedFetch.mockResolvedValueOnce({ request_id: 'rq-1', state: 'uploading' });
+    await seedActive();
+    const callsAfterFirst = mockedFetch.mock.calls.length;
+
+    state().handleFileDownloadEvent({ requestId: 'rq-1', state: 'ready', url: 'u' });
+    await new Promise(r => setTimeout(r, 0));
+    const callsAfterReady = mockedFetch.mock.calls.length;
+    expect(callsAfterReady).toBe(callsAfterFirst + 1);
+
+    // 第二次 ready 推送(WS replay):候选已 settled,不再对账
+    state().handleFileDownloadEvent({ requestId: 'rq-1', state: 'ready', url: 'u' });
+    await new Promise(r => setTimeout(r, 0));
+    expect(mockedFetch.mock.calls.length).toBe(callsAfterReady);
   });
 
   it('does not fetch when no download is active', async () => {

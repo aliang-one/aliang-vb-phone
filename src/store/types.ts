@@ -382,6 +382,13 @@ export interface ActiveDownload {
   reason?: string;
   /** NET-06 LAN 直连候选(服务端 download+ready 才携带);缺省走 COS。 */
   lanCandidate?: import('../services/lanDirectDownload').LanDirectCandidate;
+  /**
+   * NET-06:REST status GET 已对账过一次。候选只进 status GET 不进 WS 事件,
+   * 而 WS 的 ready 推送通常先于 refreshStatus 回来——save 闸必须等这次对账
+   * 完成,否则候选还没进 store 就走了 COS。refreshStatus 失败也置 true
+   * (否则卡死走不了 COS)。
+   */
+  lanCandidateResolved?: boolean;
 }
 
 /**

@@ -107,9 +107,12 @@ export function resolveAutoSaveTarget(
   handledRequestId: string | null,
 ): AutoSaveTarget | null {
   if (phase !== 'ready' || !active) return null;
-  const { projectId, requestId, filename, url, lanCandidate } = active;
+  const { projectId, requestId, filename, url, lanCandidate, lanCandidateResolved } = active;
   if (!requestId || !url) return null;
   if (handledRequestId === requestId) return null;
+  // NET-06:等 REST 对账把候选(有/无)定下来再 save——WS 的 ready 先到,
+  // 此刻 lanCandidate 还没进 store,不等就会白白走 COS。
+  if (!lanCandidateResolved) return null;
   return { projectId, requestId, filename, url, lanCandidate };
 }
 
@@ -472,7 +475,8 @@ export const FileBrowserScreen: React.FC = () => {
       return dialAndFetch(lanCandidate, maxBytes)
         .then(result => saveLanDirectBytes({ base64: result.base64, filename }))
         .catch(lanError => {
-          console.warn('[NET-06] lan_direct failed, falling back to COS:', lanError);
+          // 钉扎不符/连接失败/元数据畸形一律回落 COS,不打扰用户。
+          console.warn('[lanDirect] failed, falling back to COS:', lanError);
           return saveViaCos();
         });
     };

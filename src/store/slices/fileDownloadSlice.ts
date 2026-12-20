@@ -53,6 +53,10 @@ const toEventPayload = (
   lanCandidate: parseLanCandidate(status) ?? undefined,
 });
 
+/** NET-06:refreshStatus 内部会调 handleFileDownloadEvent(ready),用此标志
+ *  防止它再次触发二次对账(否则 ready → 对账 → ready → 对账 无限循环)。 */
+let lanReconcileInFlight = false;
+
 export const createFileDownloadSlice: StateCreator<
   ControlCenterState,
   [],
@@ -155,12 +159,19 @@ export const createFileDownloadSlice: StateCreator<
       },
       fileDownloadPhase: holding ? current : nextPhase,
     });
+    // NET-06:候选只进 status GET 不进 WS 事件,而 getStatus 只在 ready 态协商。
+    // startDownload 紧跟 202 的那次对账必然是 uploading(拿不到候选),所以
+    // ready 事件到达后要主动再对账一次——这次 getStatus 会协商并带候选回来。
+    if (nextPhase === 'ready' && !active.lanCandidateResolved && !lanReconcileInFlight) {
+      void get().refreshStatus();
+    }
   },
 
   refreshStatus: async () => {
     const active = get().fileDownloadActive;
     // No record (or still awaiting the start POST) — nothing to reconcile.
     if (!active || !active.requestId) return;
+    lanReconcileInFlight = true;
     try {
       const status = await fetchProjectFileDownload(
         active.projectId,
@@ -169,6 +180,14 @@ export const createFileDownloadSlice: StateCreator<
       get().handleFileDownloadEvent(
         toEventPayload(status, active.requestId),
       );
+      // NET-06:只有 ready 态的对账才算「候选有/无已定」——uploading 态的
+      // 那次(startDownload 紧跟 202) getStatus 不协商,不能放行 save 闸。
+      if (status.state === 'ready') {
+        const resolved = get().fileDownloadActive;
+        if (resolved?.requestId === active.requestId && !resolved.lanCandidateResolved) {
+          set({ fileDownloadActive: { ...resolved, lanCandidateResolved: true } });
+        }
+      }
     } catch (error) {
       if (error instanceof ApiResponseError && error.status === 404) {
         // The request died with a server restart — drop the stale record.
@@ -176,6 +195,16 @@ export const createFileDownloadSlice: StateCreator<
         return;
       }
       // Transient network/server errors: leave the WS-driven state untouched.
+      // 只在 ready 态放行 save 闸(对账失败 → 走 COS);uploading 态不放行,
+      // 等 ready 事件到了会再对账一次。
+      if (get().fileDownloadPhase === 'ready') {
+        const resolved = get().fileDownloadActive;
+        if (resolved?.requestId === active.requestId && !resolved.lanCandidateResolved) {
+          set({ fileDownloadActive: { ...resolved, lanCandidateResolved: true } });
+        }
+      }
+    } finally {
+      lanReconcileInFlight = false;
     }
   },
 

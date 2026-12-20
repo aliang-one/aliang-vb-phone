@@ -26,6 +26,7 @@ const makeActive = (
   totalBytes: 2048,
   uploadedBytes: 2048,
   url: 'https://cos.example.com/signed-get',
+  lanCandidateResolved: true,
   ...overrides,
 });
 
@@ -36,7 +37,28 @@ describe('resolveAutoSaveTarget', () => {
       requestId: 'req-1',
       filename: 'notes.md',
       url: 'https://cos.example.com/signed-get',
+      lanCandidate: undefined,
     });
+  });
+
+  // NET-06:候选只进 status GET 不进 WS 事件,而 WS 的 ready 先到——save 闸
+  // 必须等 REST 对账完成,否则 lanCandidate 还没进 store 就白白走了 COS。
+  it('returns null until the REST reconcile has settled the lan candidate (NET-06 gate)', () => {
+    expect(
+      resolveAutoSaveTarget('ready', makeActive({ lanCandidateResolved: false }), null),
+    ).toBeNull();
+    expect(
+      resolveAutoSaveTarget('ready', makeActive({ lanCandidateResolved: undefined }), null),
+    ).toBeNull();
+  });
+
+  it('carries the lan candidate through once resolved', () => {
+    const candidate = {
+      type: 'lan_direct', addr: '192.168.1.10:45678', token: 'tok',
+      transfer_id: 'req-1', expires_at: '2026-12-19T00:00:30Z', fingerprint: 'ab'.repeat(32),
+    };
+    const target = resolveAutoSaveTarget('ready', makeActive({ lanCandidate: candidate }), null);
+    expect(target?.lanCandidate).toEqual(candidate);
   });
 
   it.each(
@@ -75,6 +97,7 @@ describe('resolveAutoSaveTarget', () => {
       requestId: 'req-1',
       filename: 'notes.md',
       url: 'https://cos.example.com/signed-get',
+      lanCandidate: undefined,
     });
   });
 });
