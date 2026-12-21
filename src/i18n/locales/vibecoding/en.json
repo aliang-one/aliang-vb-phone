@@ -503,7 +503,7 @@
       "steerNotRunning": "No turn is running in this session, so it cannot be steered. Start a turn first, or send it as a new message.",
       "sessionBusy": "A turn is already running in this session. Try again shortly.",
       "sessionBusyTui": "This session is driven by the desktop terminal (TUI), where a turn is currently running. Try again shortly, or press Esc once in that terminal to stop the turn.",
-      "sessionBusyCodexThread": "This conversation is still open in another Codex client (e.g. VS Code) and cannot be resumed here. Close that client and resend; or pick \"Fork and continue\" on the question card.",
+      "sessionBusyCodexThread": "The original conversation cannot receive remote messages right now (it may be held by another Codex client or the ChatGPT desktop app). Close that client and resend, or pick \"Fork and continue\" on the question card.",
       "sessionClosed": "This session is closed and can no longer accept messages. Tap Reopen above to continue the conversation.",
       "sessionFailed": "Conversation failed",
       "sessionFailedGateway": "Conversation failed · gateway {{status}}",
@@ -589,7 +589,11 @@
       "resumeMissing": "Native session not found; continuing as a new conversation",
       "historyRestoreFailed": "Failed to restore history; continuing with an empty conversation",
       "forkFallbackFresh": "Native thread busy; fork unavailable, continuing with a copied-history new conversation",
-      "tuiWaitingInTerminal": "The terminal session is waiting for you (an approval or a question). Handle it in that terminal to continue."
+      "tuiWaitingInTerminal": "The terminal session is waiting for you (an approval or a question). Handle it in that terminal to continue.",
+      "codexQueuedRemote": "This conversation is open in another Codex client; your message was queued there and will run shortly",
+      "codexQueuedBehindTurn": "The other client is mid-turn; this message will run automatically when that turn ends",
+      "codexQueuedUnconsumed": "The original conversation did not pick up this message (possibly held by the ChatGPT desktop app); you can fork and continue instead",
+      "codexRemoteTurnIrreversible": "The turn is already running in the other client and cannot be stopped from here; interrupt it there if needed"
     },
     "offline": {
       "title": "Device offline · read-only",

@@ -62,6 +62,27 @@ describe('ai.run.notice copy mapping', () => {
     });
   });
 
+  it('maps the four codex remote-queue notices (spec 2026-12-20 §4.7)', () => {
+    expect(mapAiRunNotice('codex_queued_remote', 'thread 01a2… held by another client')).toEqual({
+      code: 'codex_queued_remote',
+      textKey: 'session.notice.codexQueuedRemote',
+      detail: 'thread 01a2… held by another client',
+    });
+    expect(mapAiRunNotice('codex_queued_behind_turn')).toEqual({
+      code: 'codex_queued_behind_turn',
+      textKey: 'session.notice.codexQueuedBehindTurn',
+      detail: undefined,
+    });
+    expect(mapAiRunNotice('codex_queued_unconsumed')?.textKey).toBe('session.notice.codexQueuedUnconsumed');
+    expect(mapAiRunNotice('codex_remote_turn_irreversible')?.textKey).toBe(
+      'session.notice.codexRemoteTurnIrreversible',
+    );
+  });
+
+  it('keeps codex_queued_timeout out of the notice whitelist (it is an ai.error code)', () => {
+    expect(mapAiRunNotice('codex_queued_timeout')).toBeNull();
+  });
+
   it('drops unknown codes (forward compatibility)', () => {
     expect(mapAiRunNotice('some_future_code', 'detail')).toBeNull();
     expect(mapAiRunNotice('')).toBeNull();
