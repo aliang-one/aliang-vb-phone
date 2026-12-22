@@ -971,6 +971,10 @@ export function mergeAgentMessages(
   const incomingById = new Map(incoming.map(item => [item.id, item]));
   const consumedIncoming = new Set<string>();
   const confirmedIncomingIds = new Set<string>();
+  // 服务端消息 id → 本地 optimistic 消息上的 client-only 字段(steered 等)。
+  // pending 确认可能走内容匹配(id 不同),所以必须显式记住这层关系,
+  // 否则「插话」气泡在服务端确认那一刻丢标。
+  const localOnlyFields = new Map<string, Pick<VibeCodingRun['transcript'][number], 'steered' | 'sendUnconfirmed'>>();
   const merged: VibeCodingRun['transcript'] = [];
 
   const resolveMessage = (
@@ -1033,6 +1037,10 @@ export function mergeAgentMessages(
     if (incomingIndex >= 0) {
       if (current.pending) {
         confirmedIncomingIds.add(incoming[incomingIndex].id);
+        localOnlyFields.set(incoming[incomingIndex].id, {
+          ...(current.steered ? { steered: true as const } : {}),
+          ...(current.sendUnconfirmed ? { sendUnconfirmed: true } : {}),
+        });
       }
       pushIncomingThrough(incomingIndex);
       continue;
@@ -1041,6 +1049,10 @@ export function mergeAgentMessages(
     const pendingIndex = findPendingConfirmationIndex(current);
     if (pendingIndex >= 0) {
       confirmedIncomingIds.add(incoming[pendingIndex].id);
+      localOnlyFields.set(incoming[pendingIndex].id, {
+        ...(current.steered ? { steered: true as const } : {}),
+        ...(current.sendUnconfirmed ? { sendUnconfirmed: true } : {}),
+      });
       pushIncomingThrough(pendingIndex);
       continue;
     }
@@ -1058,7 +1070,10 @@ export function mergeAgentMessages(
   return merged.map(item => {
     const incomingItem = incomingById.get(item.id);
     if (!incomingItem || !confirmedIncomingIds.has(item.id)) return item;
-    return { ...item, pending: false };
+    // client-only 字段 steered/sendUnconfirmed 只存在本地 optimistic 消息上,
+    // 服务端副本没有——合并时必须带过来,否则「插话」气泡在服务端确认那一刻
+    // 就丢标(真机实证:发了 steer,气泡没显示「插话」)。
+    return { ...item, pending: false, ...(localOnlyFields.get(item.id) ?? {}) };
   });
 }
 

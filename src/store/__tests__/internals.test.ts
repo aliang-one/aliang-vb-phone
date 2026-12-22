@@ -492,6 +492,44 @@ describe('attachDeviceRelations referential stability', () => {
 });
 
 describe('mergeAgentMessages', () => {
+  // RUN-10 设计对齐(2026-12-22):steer 发出的消息带 client-only 的 steered=true,
+  // 服务端副本没有这个字段。pending 确认时(同 id 或内容匹配)必须把它带过去,
+  // 否则「插话」气泡在服务端确认那一刻丢标——真机实证(发了 steer,气泡没显示)。
+  it('keeps steered through pending confirmation by identical id', () => {
+    const existing: AgentMessage[] = [
+      { id: 'u1', role: 'user', content: '以及优缺点', timestamp: 't1', pending: true, steered: true },
+    ];
+    const incoming: AgentMessage[] = [
+      { id: 'u1', role: 'user', content: '以及优缺点', timestamp: 't1' },
+    ];
+    const merged = mergeAgentMessages(existing, incoming);
+    expect(merged[0].steered).toBe(true);
+    expect(merged[0].pending).toBe(false);
+  });
+
+  it('keeps steered through pending confirmation by content match (server assigns a different id)', () => {
+    const existing: AgentMessage[] = [
+      { id: 'opt_abc', role: 'user', content: '以及优缺点', timestamp: 't1', pending: true, steered: true },
+    ];
+    const incoming: AgentMessage[] = [
+      { id: 'msg_server_1', role: 'user', content: '以及优缺点', timestamp: 't1' },
+    ];
+    const merged = mergeAgentMessages(existing, incoming);
+    expect(merged[0].id).toBe('msg_server_1');
+    expect(merged[0].steered).toBe(true);
+  });
+
+  it('does not invent steered on a plain message', () => {
+    const existing: AgentMessage[] = [
+      { id: 'u1', role: 'user', content: '普通消息', timestamp: 't1', pending: true },
+    ];
+    const incoming: AgentMessage[] = [
+      { id: 'u1', role: 'user', content: '普通消息', timestamp: 't1' },
+    ];
+    const merged = mergeAgentMessages(existing, incoming);
+    expect(merged[0].steered).toBeUndefined();
+  });
+
   // A failed-to-send user message lives only on the client (it never reached
   // the server, so it has no server id). Server-snapshot merges must not drop
   // it — otherwise the retryable bubble vanishes the next time the session
