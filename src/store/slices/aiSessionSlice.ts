@@ -1352,6 +1352,7 @@ export const createAiSessionSlice: StateCreator<ControlCenterState, [], [], AiSe
       content: normalizedContent,
       timestamp: retry?.timestamp ?? new Date().toISOString(),
       pending: true,
+      ...(sendAsSteer ? { steered: true } : {}),
       ...(sendReceipt ? { sendReceipt } : {}),
       // 气泡立刻显示「这条消息带了什么」；服务端确认后同一字段原样合并。
       ...(attachments.length > 0 ? { attachments } : {}),

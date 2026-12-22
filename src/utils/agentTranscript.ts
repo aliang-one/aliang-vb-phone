@@ -65,6 +65,8 @@ export interface DisplayTranscriptMessage {
    */
   failed?: boolean;
   sendUnconfirmed?: boolean;
+  /** 这条用户消息以 steer(回合中插话)发出,渲染层据此标「插话」。 */
+  steered?: boolean;
   /**
    * Underlying {@link AgentMessage.id}s this (possibly coalesced) display bubble
    * spans. Seeded with the first message's id and extended by `appendSegments`
@@ -386,6 +388,7 @@ export const buildDisplayTranscript = (
         sourceMessageIds: [message.id],
         failed: message.failed ? true : undefined,
         sendUnconfirmed: message.sendUnconfirmed,
+        steered: message.steered,
         attachments: message.attachments?.length ? message.attachments : undefined,
         rawContent: message.content ?? '',
       });

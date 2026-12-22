@@ -1350,7 +1350,8 @@ const TranscriptMessageListBase: React.FC<TranscriptMessageListProps> = ({
                   ]}
                   numberOfLines={1}
                 >
-                  {roleLabel[message.role]} {timestamp}
+                  {roleLabel[message.role]}
+                  {message.steered ? ` · ${t('transcript.steeredTag')}` : ''} {timestamp}
                 </Text>
                 <View
                   testID={`message-bubble-${message.id}`}

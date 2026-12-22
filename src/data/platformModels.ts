@@ -798,6 +798,12 @@ export interface AgentMessage {
    */
   failed?: boolean;
   sendUnconfirmed?: boolean;
+  /**
+   * Client-only: 这条用户消息是以 steer(回合中插话)发出的。它注入到正在跑的
+   * 回合里,助手会在同一回合里顺带处理,不是独立回合——气泡据此标「插话」,
+   * 免得用户以为它是排队后执行的新消息(RUN-10 的队列只在 steer 不可用时兜底)。
+   */
+  steered?: boolean;
   sendReceipt?: { requestId: string; expectedModelConfigVersion?: number };
   /**
    * Server-owned Goal this message belongs to (set by the backend for messages

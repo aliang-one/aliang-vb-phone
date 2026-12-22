@@ -285,3 +285,19 @@ describe('buildDisplayTranscript — 截断信封（无闭合标签）也按注�
     expect(out[0].role).toBe('user');
   });
 });
+
+// RUN-10 设计对齐(2026-12-22):回合进行中手机走 steer(插话)而非排队,注入到
+// 正在跑的回合里、不是独立回合。气泡必须能标出「插话」,否则用户会以为它是
+// 排队后执行的新消息——真机实证(transcript 里「以及优缺点」被助手并进当前任务
+// 一起答)说明这个标识是必要的。
+describe('buildDisplayTranscript — steered 标记透传', () => {
+  it('steer 发出的用户消息带 steered=true,普通消息不带', () => {
+    const out = buildDisplayTranscript([
+      msg({ id: 'u1', role: 'user', content: '第一条' }),
+      msg({ id: 'a1', role: 'assistant', content: '回答中' }),
+      msg({ id: 'u2', role: 'user', content: '以及优缺点', steered: true }),
+    ]);
+    expect(out[0].steered).toBeUndefined();
+    expect(out.find(m => m.id === 'u2')?.steered).toBe(true);
+  });
+});
