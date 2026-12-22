@@ -43,6 +43,7 @@ import {
   BackgroundTasksPanel,
   type SubagentTaskEvent,
 } from '../../components/vibecoding/BackgroundTasksPanel';
+import { SubagentDrawer } from '../../components/vibecoding/SubagentDrawer';
 import {
   AttachmentMenuSheet,
   type AttachmentMenuAction,
@@ -925,6 +926,8 @@ export const VibeCodingSessionScreen: React.FC<VibeCodingSessionScreenProps> = (
   // 后台任务面板（右侧滑出）：本会话子 agent / 后台执行的聚合状态。
   const [backgroundTasksOpen, setBackgroundTasksOpen] = useState(false);
   const [operationTasksScope, setOperationTasksScope] = useState<'session' | 'subagent'>();
+  // SUB-17:从 OperationActivitySheet 的 subagent 详情直接开工具轨迹抽屉。
+  const [toolTraceTaskId, setToolTraceTaskId] = useState<string | null>(null);
   const { t: tOperations } = useTranslation('operations');
   const hasSessionOperations = useControlCenterStore(state =>
     Boolean(session?.id && state.operations?.some(row => row.session_id === session.id && row.source_kind !== 'subagent')),
@@ -5038,6 +5041,10 @@ export const VibeCodingSessionScreen: React.FC<VibeCodingSessionScreenProps> = (
       {session && operationTasksScope && (
         <OperationActivitySheet open onClose={() => setOperationTasksScope(undefined)} sessionId={session.id}
           initialSource={operationTasksScope === 'subagent' ? 'subagent' : undefined}
+          onOpenToolTrace={(_sid, taskId) => {
+            setOperationTasksScope(undefined);
+            setToolTraceTaskId(taskId);
+          }}
           onOpenSession={targetSessionId => {
             setOperationTasksScope(undefined);
             // 子 agent 的 operation.session_id 就是主会话 id(PhoneServer
@@ -5053,6 +5060,25 @@ export const VibeCodingSessionScreen: React.FC<VibeCodingSessionScreenProps> = (
             setBackgroundTasksOpen(true);
           } : undefined} />
       )}
+      {/* SUB-17:工具轨迹抽屉。event 优先取 structuredEvents 里的真身(带描述/
+          阶段/计数);镜像还没投影时按最小结构兜底,抽屉自己按 taskId 拉 detail。 */}
+      {session && toolTraceTaskId ? (
+        <SubagentDrawer
+          open
+          event={{
+            kind: 'subagent',
+            eventId: `sub:${toolTraceTaskId}`,
+            serverEventId: `synth:${toolTraceTaskId}`,
+            messageId: '',
+            itemId: toolTraceTaskId,
+            taskId: toolTraceTaskId,
+            phase: 'completed',
+            ...subagentTaskEvents.find(e => e.taskId === toolTraceTaskId),
+            sessionId: session.id,
+          }}
+          onClose={() => setToolTraceTaskId(null)}
+        />
+      ) : null}
       <ApprovalQuickPolicySheet
         projectId={session?.projectId ?? ''}
         toolName={quickPolicyFor?.toolName}

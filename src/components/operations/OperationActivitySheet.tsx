@@ -16,9 +16,12 @@ interface Props {
   /** 「打开会话」:传目标 session_id。在会话页内调用时,若目标就是当前会话,
    *  调用方只关面板(已在对话里);跨会话(从 CommandCenter 进)才真导航。 */
   onOpenSession: (id: string) => void;
+  /** 「查看工具轨迹」:传 (sessionId, taskId)。SUB-17——subagent 行的详情直接
+   *  打开工具轨迹抽屉,省掉先跳 BackgroundTasksPanel 再点行的两步。 */
+  onOpenToolTrace?: (sessionId: string, taskId: string) => void;
 }
 
-export function OperationActivitySheet({ open, onClose, sessionId, initialSource, onOpenSession, onOpenSubagents }: Props) {
+export function OperationActivitySheet({ open, onClose, sessionId, initialSource, onOpenSession, onOpenSubagents, onOpenToolTrace }: Props) {
   const { t } = useTranslation('operations');
   const { theme } = useTheme();
   const operations = useControlCenterStore(s => s.operations);
@@ -175,6 +178,24 @@ export function OperationActivitySheet({ open, onClose, sessionId, initialSource
                 <Text style={{ color: theme.colors.primary }}>{t('activity.openSession')}</Text>
               </Pressable>
             )}
+            {/* SUB-17:subagent 行的详情直接开工具轨迹抽屉。source_id 是服务端
+                透传的 JSON [sessionId, taskId]。 */}
+            {onOpenToolTrace && selected.source_kind === 'subagent' && selected.source_id ? (
+              <Pressable
+                accessibilityRole="button"
+                style={styles.button}
+                onPress={() => {
+                  try {
+                    const parsed: unknown = JSON.parse(selected.source_id ?? '');
+                    if (Array.isArray(parsed) && typeof parsed[0] === 'string' && typeof parsed[1] === 'string') {
+                      onOpenToolTrace(parsed[0], parsed[1]);
+                    }
+                  } catch { /* 畸形 source_id:静默不开 */ }
+                }}
+              >
+                <Text style={{ color: theme.colors.primary }}>{t('activity.viewToolTrace')}</Text>
+              </Pressable>
+            ) : null}
           </ScrollView>
         ) : (
           <>

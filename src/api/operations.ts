@@ -6,6 +6,9 @@ export type OperationPhase = typeof phases[number];
 export interface Operation {
   operation_id: string;
   source_kind: string;
+  /** 服务端透传的 source_id:subagent 的是 JSON [sessionId, taskId]。
+   *  手机据此直接打开该子任务的工具轨迹抽屉(SUB-17)。 */
+  source_id?: string;
   source_device_id?: string;
   source_device_name?: string;
   source_device_online?: boolean;
