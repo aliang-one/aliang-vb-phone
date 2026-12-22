@@ -5038,7 +5038,16 @@ export const VibeCodingSessionScreen: React.FC<VibeCodingSessionScreenProps> = (
       {session && operationTasksScope && (
         <OperationActivitySheet open onClose={() => setOperationTasksScope(undefined)} sessionId={session.id}
           initialSource={operationTasksScope === 'subagent' ? 'subagent' : undefined}
-          onOpenSession={() => setOperationTasksScope(undefined)}
+          onOpenSession={targetSessionId => {
+            setOperationTasksScope(undefined);
+            // 子 agent 的 operation.session_id 就是主会话 id(PhoneServer
+            // projections.ts: sourceId=[sessionId, taskId])——在会话页里点
+            // 「打开会话」目标必然是当前会话,关面板即可;跨会话(理论上不该
+            // 出现)才导航,避免把用户带去一个空白会话页。
+            if (targetSessionId !== session.id) {
+              navigation.navigate('VibeCodingSession', { sessionId: targetSessionId });
+            }
+          }}
           onOpenSubagents={operationTasksScope === 'subagent' ? () => {
             setOperationTasksScope(undefined);
             setBackgroundTasksOpen(true);

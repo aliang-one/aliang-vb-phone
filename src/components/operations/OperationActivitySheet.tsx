@@ -13,6 +13,8 @@ interface Props {
   sessionId?: string;
   initialSource?: string;
   onOpenSubagents?: () => void;
+  /** 「打开会话」:传目标 session_id。在会话页内调用时,若目标就是当前会话,
+   *  调用方只关面板(已在对话里);跨会话(从 CommandCenter 进)才真导航。 */
   onOpenSession: (id: string) => void;
 }
 

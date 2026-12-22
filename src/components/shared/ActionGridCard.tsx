@@ -15,6 +15,9 @@ interface ActionGridCardProps {
   onPress: () => void;
   disabled?: boolean;
   accent?: boolean;
+  /** Small count chip pinned to the trailing edge (session/repo counts etc).
+   * Counts belong in a badge, not in the subtitle — subtitles stay verbs. */
+  badge?: string;
   test?: 'primary' | 'secondary' | 'tertiary';
 }
 
@@ -25,6 +28,7 @@ export const ActionGridCard: React.FC<ActionGridCardProps> = ({
   onPress,
   disabled = false,
   accent = false,
+  badge,
 }) => {
   const { theme, isDark } = useTheme();
 
@@ -67,6 +71,24 @@ export const ActionGridCard: React.FC<ActionGridCardProps> = ({
       onPress={onPress}
       disabled={disabled}
       activeOpacity={0.7}>
+      {/* Vertical stack: full card width for text (three-across grid cells are
+          narrow — a trailing badge would truncate the verb subtitle). The
+          count chip floats top-right so it never steals text width. */}
+      {badge ? (
+        <View
+          style={[
+            styles.badge,
+            {
+              backgroundColor: isDark
+                ? 'rgba(255,255,255,0.10)'
+                : theme.colors.surfaceContainerHigh,
+            },
+          ]}>
+          <Text style={[theme.typography.labelSm, { color: theme.colors.onSurfaceVariant }]}>
+            {badge}
+          </Text>
+        </View>
+      ) : null}
       <IconBadge
         name={icon}
         tone={iconTone}
@@ -74,18 +96,16 @@ export const ActionGridCard: React.FC<ActionGridCardProps> = ({
         iconSize={15}
         filled={iconFilled}
       />
-      <View style={styles.textBlock}>
-        <Text
-          numberOfLines={1}
-          style={[theme.typography.labelMd, { color: titleCol }, styles.title]}>
-          {title}
-        </Text>
-        <Text
-          numberOfLines={1}
-          style={[theme.typography.labelSm, { color: subCol }, styles.sub]}>
-          {subtitle}
-        </Text>
-      </View>
+      <Text
+        numberOfLines={1}
+        style={[theme.typography.labelMd, { color: titleCol }, styles.title]}>
+        {title}
+      </Text>
+      <Text
+        numberOfLines={2}
+        style={[theme.typography.labelSm, { color: subCol }, styles.sub]}>
+        {subtitle}
+      </Text>
     </TouchableOpacity>
   );
 };
@@ -102,8 +122,13 @@ const styles = StyleSheet.create({
   disabled: {
     opacity: 0.45,
   },
-  textBlock: {
-    gap: 1,
+  badge: {
+    position: 'absolute',
+    top: 6,
+    right: 6,
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: 999,
   },
   title: {
     fontWeight: '600',

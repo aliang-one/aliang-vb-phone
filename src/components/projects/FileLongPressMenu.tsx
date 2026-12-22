@@ -65,7 +65,11 @@ export const FileLongPressMenu: React.FC<FileLongPressMenuProps> = ({
           onPress={onClose}
           style={[StyleSheet.absoluteFill, { backgroundColor: isDark ? 'rgba(2,5,8,0.78)' : 'rgba(12,18,28,0.34)' }]}
         />
-        <GlassPanel glowColor="primary" style={styles.menuPanel}>
+        {/* opaque: the glass fill is ~4% white and meant to float on a solid
+            in-app surface; inside this Modal (scrim is only a dim) it lets the
+            dimmed file list bleed through and the menu reads as translucent.
+            Same rationale as VibeSessionCard's long-press menu. */}
+        <GlassPanel glowColor="primary" opaque style={styles.menuPanel}>
           <View style={styles.menuHeader}>
             <Text style={[theme.typography.titleMd, { color: theme.colors.onSurface }]} numberOfLines={1}>
               {fileName}

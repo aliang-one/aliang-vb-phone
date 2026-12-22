@@ -83,6 +83,31 @@ describe('SubagentDrawer 详情按需拉取', () => {
     }
   });
 
+  // SUB-17(2026-12-22):工具轨迹要能看出「具体干了什么」。agent journal 的
+  // summary 形如 `command="find ..." description="..."`,抽屉解析出 command
+  // 作主行(默认折叠 2 行)、其余键进 meta(展开后显示)——真机实证此前只显示
+  // 「Bash」一个词,用户看不到命令。
+  it('工具卡解析 command 作主行,description 进 meta,默认折叠', async () => {
+    fetchMock.mockResolvedValue({
+      text: '',
+      truncated: false,
+      tools: [{
+        tool: 'Bash',
+        summary: 'command="find . -maxdepth 1 -type f | wc -l" description="统计顶层文件数"',
+        is_error: false,
+        ts: '2026-12-22T05:51:21Z',
+      }],
+    });
+    const root = mount(<SubagentDrawer open event={makeEvent()} onClose={() => {}} />);
+    await flush();
+    const joined = collectTexts(root).join('\n');
+    expect(joined).toContain('Bash');
+    expect(joined).toContain('find . -maxdepth 1 -type f | wc -l');
+    expect(joined).toContain('展开');
+    // description 折叠期不显示
+    expect(joined).not.toContain('统计顶层文件数');
+  });
+
   it('父层以新对象引用反复重渲染(同 taskId/phase)→ 不触发额外重拉(轮询之外)', async () => {
     jest.useFakeTimers();
     try {

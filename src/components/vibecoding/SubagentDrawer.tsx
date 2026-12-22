@@ -36,6 +36,41 @@ const CLOSE_MS = 220;
 // 请求量（同一时刻最多一个抽屉打开，inFlight 串行化防重入）。
 const SUBAGENT_DETAIL_POLL_MS = 2000;
 
+/**
+ * 解析工具调用的 summary(agent 侧 summarizeAgentCoreMCPInput 的输出,形如
+ * `command="..." description="..."`,键按字母序、200 字符截断)。
+ * primary 取用户最关心的那个键(Bash→command,Read/Edit→file_path,其余取首个),
+ * 单独成块显示;其余键放 meta 区,展开后才显示。
+ */
+function parseToolSummary(summary?: string): { primary: string; rest: string[]; collapsed: boolean } {
+  const raw = (summary ?? '').trim();
+  if (!raw) return { primary: '', rest: [], collapsed: false };
+  const PREFERRED = ['command', 'file_path', 'path', 'pattern', 'query', 'url'];
+  const pairs: Array<{ key: string; value: string }> = [];
+  // 键="值" 或 键=裸值,值内的转义引号不作为分隔符
+  const re = /(\w+)=("((?:[^"\\]|\\.)*)"|([^\s]+))/g;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(raw)) !== null) {
+    const key = m[1];
+    const value = m[3] !== undefined ? m[3] : (m[4] ?? '');
+    pairs.push({ key, value });
+  }
+  if (pairs.length === 0) {
+    return { primary: raw, rest: [], collapsed: raw.length > 80 };
+  }
+  let primaryPair = pairs.find(p => PREFERRED.includes(p.key)) ?? pairs[0];
+  const rest = pairs.filter(p => p !== primaryPair).map(p => `${p.key}: ${p.value}`);
+  const primary = `${primaryPair.key}: ${primaryPair.value}`;
+  return { primary, rest, collapsed: primary.length > 80 || rest.length > 0 };
+}
+
+/** ISO 时间戳 → 本地 HH:MM:SS,解析失败返回原串。 */
+function formatToolTime(ts: string): string {
+  const d = new Date(ts);
+  if (Number.isNaN(d.getTime())) return ts;
+  return d.toLocaleTimeString([], { hour12: false });
+}
+
 interface SubagentDrawerProps {
   open: boolean;
   event: (Extract<StructuredActivityEvent, { kind: 'subagent' }> & { sessionId: string }) | null;
@@ -57,6 +92,15 @@ export const SubagentDrawer: React.FC<SubagentDrawerProps> = ({ open, event, onC
   const [loaded, setLoaded] = useState<Loaded>({});
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState(false);
+  // 展开的工具卡索引(按 event.taskId 重置,避免跨任务串状态)。
+  const [expandedTools, setExpandedTools] = useState<Set<number>>(() => new Set());
+  const toggleTool = (i: number) => {
+    setExpandedTools(prev => {
+      const next = new Set(prev);
+      if (next.has(i)) next.delete(i); else next.add(i);
+      return next;
+    });
+  };
   // 首次拉到内容后置位，刷新期间据此决定 spinner 还是保留旧内容。
   const loadedRef = useRef({ hasContent: false });
   // task 切换时清空上一任务的内容与 hasContent（不同任务的 tools/text 不许串）。
@@ -64,6 +108,7 @@ export const SubagentDrawer: React.FC<SubagentDrawerProps> = ({ open, event, onC
     setLoaded({});
     loadedRef.current.hasContent = false;
     setLoadError(false);
+    setExpandedTools(new Set());
   }, [event?.taskId]);
 
   // 打开/关闭驱动滑入滑出动画；收起动画走完再真正卸载（unmount 由父层
@@ -203,22 +248,73 @@ export const SubagentDrawer: React.FC<SubagentDrawerProps> = ({ open, event, onC
                     <Text style={[theme.typography.labelCaps, { color: theme.colors.onSurfaceVariant }, styles.sectionLabel]}>
                       {t('activity.subagentToolsLabel')}
                     </Text>
-                    {loaded.tools.map((row: SubagentDetailTools[number], i: number) => (
-                      <View key={`tool-${i}`} style={styles.toolRow}>
-                        <Text
-                          style={[theme.typography.codeSm, { color: row.is_error ? theme.colors.error : theme.colors.onSurface }]}
-                          numberOfLines={1}
+                    {loaded.tools.map((row: SubagentDetailTools[number], i: number) => {
+                      const parsed = parseToolSummary(row.summary);
+                      const expanded = expandedTools.has(i);
+                      return (
+                        <View
+                          key={`tool-${i}`}
+                          style={[
+                            styles.toolCard,
+                            {
+                              borderLeftColor: row.is_error
+                                ? theme.colors.error
+                                : theme.colors.primary,
+                            },
+                          ]}
                         >
-                          {row.is_error ? '✗ ' : ''}
-                          {row.tool}
-                        </Text>
-                        {row.summary ? (
-                          <Text style={[theme.typography.labelSm, { color: theme.colors.onSurfaceVariant }, styles.toolSummary]} numberOfLines={2}>
-                            {row.summary}
-                          </Text>
-                        ) : null}
-                      </View>
-                    ))}
+                          <View style={styles.toolCardHeader}>
+                            <Text
+                              style={[
+                                theme.typography.codeSm,
+                                styles.toolName,
+                                { color: row.is_error ? theme.colors.error : theme.colors.onSurface },
+                              ]}
+                              numberOfLines={1}
+                            >
+                              {row.tool}
+                            </Text>
+                            <Text style={[theme.typography.labelSm, styles.toolIndex, { color: theme.colors.onSurfaceVariant }]}>
+                              #{i + 1}
+                            </Text>
+                            {row.ts ? (
+                              <Text style={[theme.typography.labelSm, styles.toolTime, { color: theme.colors.onSurfaceVariant }]} numberOfLines={1}>
+                                {formatToolTime(row.ts)}
+                              </Text>
+                            ) : null}
+                          </View>
+                          {parsed.primary ? (
+                            <Pressable
+                              accessibilityRole="button"
+                              accessibilityLabel={expanded ? t('activity.collapse') : t('activity.expand')}
+                              onPress={() => toggleTool(i)}
+                              style={styles.toolCmdWrap}
+                            >
+                              <Text
+                                style={[theme.typography.codeSm, styles.toolCmd, { color: theme.colors.onSurface }]}
+                                numberOfLines={expanded ? undefined : 2}
+                              >
+                                {parsed.primary}
+                              </Text>
+                              {parsed.collapsed ? (
+                                <Text style={[theme.typography.labelSm, styles.toolExpandHint, { color: theme.colors.primary }]}>
+                                  {expanded ? t('activity.collapse') : t('activity.expand')}
+                                </Text>
+                              ) : null}
+                            </Pressable>
+                          ) : null}
+                          {parsed.rest.length > 0 && expanded ? (
+                            <View style={styles.toolMeta}>
+                              {parsed.rest.map((line, j) => (
+                                <Text key={`meta-${j}`} style={[theme.typography.labelSm, styles.toolMetaLine, { color: theme.colors.onSurfaceVariant }]}>
+                                  {line}
+                                </Text>
+                              ))}
+                            </View>
+                          ) : null}
+                        </View>
+                      );
+                    })}
                   </View>
                 ) : null}
 
@@ -278,8 +374,37 @@ const styles = StyleSheet.create({
   body: { padding: 16, paddingBottom: 32 },
   section: { marginBottom: 20 },
   sectionLabel: { marginBottom: 8 },
-  toolRow: { marginBottom: 10 },
-  toolSummary: { marginTop: 2, opacity: 0.8 },
+  /** 工具卡:左侧 3px 竖条按状态着色(正常 primary / 出错 error),与用户气泡的
+   *  边框语言一致。标题行=工具名 + 序号 + 时间戳;正文是解析出的命令(代码块),
+   *  默认折叠 2 行,点击展开并同时露出其余参数。 */
+  toolCard: {
+    borderLeftWidth: 3,
+    borderRadius: 8,
+    backgroundColor: 'rgba(128, 128, 128, 0.08)',
+    paddingVertical: 8,
+    paddingHorizontal: 10,
+    marginBottom: 8,
+    gap: 4,
+  },
+  toolCardHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  toolName: { flexShrink: 1, fontWeight: '600' },
+  toolIndex: { opacity: 0.7 },
+  toolTime: { marginLeft: 'auto', opacity: 0.7 },
+  toolCmdWrap: { marginTop: 2 },
+  toolCmd: {
+    fontFamily: 'monospace',
+    opacity: 0.9,
+  },
+  toolExpandHint: { marginTop: 4 },
+  toolMeta: {
+    marginTop: 4,
+    gap: 2,
+  },
+  toolMetaLine: { opacity: 0.8 },
   center: { paddingVertical: 24, alignItems: 'center' },
   truncated: { marginTop: 8 },
 });

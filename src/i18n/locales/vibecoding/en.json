@@ -231,6 +231,8 @@
     "subagentDuration": "{{seconds}} sec",
     "subagentToolUses": "{{count}} tool calls",
     "loading": "Loading…",
+    "expand": "Expand",
+    "collapse": "Collapse",
     "outputTruncated": "· Output truncated",
     "diffTruncated": "· diff truncated",
     "thinkingTruncated": "· Thinking content truncated",

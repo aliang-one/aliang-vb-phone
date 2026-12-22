@@ -318,19 +318,22 @@ export const DeviceDetailScreen: React.FC = () => {
         </GlassPanel>
 
         <View style={styles.actionGridRow}>
+          {/* Action verbs first; counts live in the badge chip, not the
+              subtitle — keeps the grid reading as actions, not stats. */}
           <ActionGridCard
             icon="agent"
             title="VibeCoding"
-            subtitle="Create AI session"
+            subtitle="New AI session"
             onPress={() =>
               navigation.navigate('CreateVibeCoding', { deviceId: device.id })
             }
-            accent
+            badge={`${sessions.length}`}
           />
           <ActionGridCard
             icon="terminal"
             title="Terminal"
-            subtitle={device.remoteTerminalEnabled ? 'Remote shell' : 'Disabled'}
+            subtitle={device.remoteTerminalEnabled ? 'Open remote shell' : 'Disabled'}
+            badge={activeTerminals.length ? `${activeTerminals.length}` : undefined}
             onPress={() =>
               navigation.navigate('DeviceTerminal', {
                 deviceId: device.id,
@@ -343,7 +346,8 @@ export const DeviceDetailScreen: React.FC = () => {
           <ActionGridCard
             icon="scan"
             title="Scan"
-            subtitle={`${scannedRepos} repos found`}
+            subtitle="Find repos on device"
+            badge={scannedRepos ? `${scannedRepos}` : undefined}
             onPress={() => navigation.navigate('ProjectScan', { deviceId: device.id })}
           />
         </View>
@@ -359,9 +363,8 @@ export const DeviceDetailScreen: React.FC = () => {
           <ActionGridCard
             icon="agent"
             title="Sessions"
-            subtitle={`${sessions.length} session${
-              sessions.length === 1 ? '' : 's'
-            }${activeSessions.length ? ` · ${activeSessions.length} active` : ''}`}
+            subtitle="Browse session history"
+            badge={`${sessions.length}`}
             onPress={() =>
               navigation.navigate('AgentSessions', { deviceId: device.id })
             }
@@ -371,7 +374,8 @@ export const DeviceDetailScreen: React.FC = () => {
           <ActionGridCard
             icon="event"
             title="Events"
-            subtitle={`${recentEvents} events`}
+            subtitle="View activity stream"
+            badge={recentEvents ? `${recentEvents}` : undefined}
             onPress={() =>
               navigation.navigate('EventStream', { deviceId: device.id })
             }
@@ -379,7 +383,8 @@ export const DeviceDetailScreen: React.FC = () => {
           <ActionGridCard
             icon="approval"
             title="Approvals"
-            subtitle={pendingApprovals > 0 ? `${pendingApprovals} pending` : 'All clear'}
+            subtitle={pendingApprovals > 0 ? 'Review pending approvals' : 'Review approvals'}
+            badge={pendingApprovals > 0 ? `${pendingApprovals}` : undefined}
             onPress={() => navigation.navigate('ApprovalCenter')}
             accent={pendingApprovals > 0}
           />
