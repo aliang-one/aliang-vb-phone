@@ -249,3 +249,24 @@ describe('TranscriptMessageList — Goal 报告卡片化', () => {
     expect(texts.some(t => t.includes('回合报告'))).toBe(false);
   });
 });
+
+// RUN-10 设计对齐:steer 发出的用户消息在 eyebrow 行带「插话」pill,
+// 普通消息不带——真机实证过「发了 steer 但气泡没标识,用户以为排队后执行」。
+describe('steer pill on user bubble', () => {
+  const renderTexts = (overrides: Partial<DisplayTranscriptMessage>) => {
+    const root = wrap(<TranscriptMessageList sessionId="s1" message={userMessage(overrides)} />);
+    return allTexts(root);
+  };
+
+  it('renders the steer pill for a steered message', () => {
+    const texts = renderTexts({ steered: true });
+    expect(texts.some(t => t.includes('↳'))).toBe(true);
+    expect(texts.some(t => t.includes('插话'))).toBe(true);
+  });
+
+  it('omits the pill for a plain message', () => {
+    const texts = renderTexts({});
+    expect(texts.some(t => t.includes('↳'))).toBe(false);
+    expect(texts.some(t => t.includes('插话'))).toBe(false);
+  });
+});

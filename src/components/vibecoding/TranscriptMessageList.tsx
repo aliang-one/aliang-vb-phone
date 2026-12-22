@@ -1341,18 +1341,41 @@ const TranscriptMessageListBase: React.FC<TranscriptMessageListProps> = ({
               style={[styles.messageRow, styles.userMessageRow]}
             >
               <View style={styles.userMessageStack}>
-                <Text
-                  style={[
-                    theme.typography.codeSm,
-                    styles.messageEyebrow,
-                    styles.userMessageEyebrow,
-                    { color: theme.colors.onSurfaceVariant },
-                  ]}
-                  numberOfLines={1}
-                >
-                  {roleLabel[message.role]}
-                  {message.steered ? ` · ${t('transcript.steeredTag')}` : ''} {timestamp}
-                </Text>
+                <View style={[styles.messageEyebrowRow, styles.userMessageEyebrow]}>
+                  {message.steered ? (
+                    <View
+                      accessibilityRole="text"
+                      accessibilityLabel={t('transcript.steeredTag')}
+                      style={[
+                        styles.steerChip,
+                        {
+                          backgroundColor: isDark ? 'rgba(86, 156, 214, 0.18)' : 'rgba(9, 105, 218, 0.1)',
+                          borderColor: 'transparent',
+                        },
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          theme.typography.codeSm,
+                          styles.steerChipText,
+                          { color: theme.colors.primary },
+                        ]}
+                      >
+                        ↳ {t('transcript.steeredTag')}
+                      </Text>
+                    </View>
+                  ) : null}
+                  <Text
+                    style={[
+                      theme.typography.codeSm,
+                      styles.messageEyebrow,
+                      { color: theme.colors.onSurfaceVariant },
+                    ]}
+                    numberOfLines={1}
+                  >
+                    {roleLabel[message.role]} {timestamp}
+                  </Text>
+                </View>
                 <View
                   testID={`message-bubble-${message.id}`}
                   style={[
@@ -1890,8 +1913,31 @@ const styles = StyleSheet.create({
     textTransform: 'lowercase',
   },
   userMessageEyebrow: {
-    textAlign: 'right',
+    justifyContent: 'flex-end',
+  },
+  messageEyebrowRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
     alignSelf: 'stretch',
+    minHeight: 16,
+  },
+  /** 「插话」pill:与 StatusChip 的 info/accent 同款配色(primary 低透明底 +
+   *  primary 实色字),和用户气泡的 dot 色(secondary)区分开——dot 是「谁说的」,
+   *  pill 是「怎么发的」。 */
+  steerChip: {
+    borderWidth: 1,
+    borderRadius: 999,
+    paddingHorizontal: 6,
+    paddingVertical: 1,
+    backgroundColor: 'transparent',
+  },
+  steerChipText: {
+    fontSize: 10,
+    lineHeight: 12,
+    color: '#fff',
+    fontWeight: '600',
+    letterSpacing: 0.2,
   },
   messageBubble: {
     borderWidth: 1,
