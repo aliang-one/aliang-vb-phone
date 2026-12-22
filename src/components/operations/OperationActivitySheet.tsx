@@ -79,6 +79,24 @@ export function OperationActivitySheet({ open, onClose, sessionId, initialSource
     const status = devices.find(device => device.id === row.source_device_id)?.status;
     return status ? status === 'offline' : row.source_device_online === false;
   };
+  /** 行左侧色条 + 状态图标的强调色:running=primary(运行中)、failed/interrupted=
+   *  error、completed=success、其余(queued/waiting)=onSurfaceVariant。与
+   *  StatusChip 的 success/warning/error 语义同源,不单靠颜色——文字标签始终在。 */
+  const phaseAccent = (phase: Operation['phase']) => {
+    switch (phase) {
+      case 'running':
+        return theme.colors.primary;
+      case 'failed':
+      case 'interrupted':
+        return theme.colors.error;
+      case 'completed':
+        return theme.colors.success ?? theme.colors.primary;
+      default:
+        return theme.colors.onSurfaceVariant;
+    }
+  };
+  const phaseLabel = (phase: Operation['phase']) => t(`activity.phase.${phase}`);
+
   const rowDetails = (row: Operation) => [
     t(`activity.phase.${row.phase}`),
     sourceLabel(row.source_kind),
@@ -138,37 +156,70 @@ export function OperationActivitySheet({ open, onClose, sessionId, initialSource
             <Pressable accessibilityRole="button" onPress={() => setSelectedId(undefined)} style={styles.button}>
               <Text style={{ color: theme.colors.primary }}>{t('activity.back')}</Text>
             </Pressable>
-            <Text style={[theme.typography.titleMd, { color: theme.colors.onSurface }]}>{selected.title}</Text>
-            <Text style={{ color: theme.colors.onSurfaceVariant }}>{rowDetails(selected)}</Text>
-            {renderElapsed(selected)}
-            {renderProgress(selected)}
-            {selected.progress && (
-              <Text style={{ color: theme.colors.onSurfaceVariant }}>
-                {formatValue(selected.progress.current, selected.progress.unit)}
-                {selected.progress.total ? ` / ${formatValue(selected.progress.total, selected.progress.unit)}` : ''}
-                {selected.rate ? ` · ${t('activity.rate', { value: formatValue(Math.round(selected.rate), selected.progress.unit) })}` : ''}
-                {selected.eta_seconds !== undefined ? ` · ${t('activity.eta', { value: Math.ceil(selected.eta_seconds / 60) })}` : ''}
-              </Text>
-            )}
-            {selected.message ? <Text style={{ color: theme.colors.onSurface }}>{selected.message}</Text> : null}
-            {selected.error_code ? <Text style={{ color: theme.colors.error }}>{selected.error_code}</Text> : null}
+            {/* 头卡:状态色条 + 状态/来源/设备一行 + 标题 + 当前步骤 */}
+            <View style={[styles.detailCard, { borderLeftColor: phaseAccent(selected.phase) }]}>
+              <View style={styles.cardHeader}>
+                <View style={[styles.phaseDot, { backgroundColor: phaseAccent(selected.phase) }]} />
+                <Text style={[theme.typography.labelSm, styles.phaseText, { color: phaseAccent(selected.phase) }]}>
+                  {phaseLabel(selected.phase)}
+                </Text>
+                <Text numberOfLines={1} style={[theme.typography.labelSm, styles.sourceTag, { color: theme.colors.onSurfaceVariant }]}>
+                  {sourceLabel(selected.source_kind)}
+                  {selected.source_device_id ? ` · ${deviceName(selected.source_device_id)}` : ''}
+                </Text>
+              </View>
+              <Text style={[theme.typography.titleMd, { color: theme.colors.onSurface }]}>{selected.title}</Text>
+              {selected.step ? (
+                <Text style={[theme.typography.codeSm, { color: theme.colors.onSurfaceVariant }]}>{selected.step}</Text>
+              ) : null}
+              {renderElapsed(selected)}
+              {renderProgress(selected)}
+              {selected.progress ? (
+                <Text style={[theme.typography.codeSm, { color: theme.colors.onSurfaceVariant }]}>
+                  {formatValue(selected.progress.current, selected.progress.unit)}
+                  {selected.progress.total ? ` / ${formatValue(selected.progress.total, selected.progress.unit)}` : ''}
+                  {selected.rate ? ` · ${t('activity.rate', { value: formatValue(Math.round(selected.rate), selected.progress.unit) })}` : ''}
+                  {selected.eta_seconds !== undefined ? ` · ${t('activity.eta', { value: Math.ceil(selected.eta_seconds / 60) })}` : ''}
+                </Text>
+              ) : null}
+            </View>
+            {selected.message ? (
+              <View style={styles.detailSection}>
+                <Text style={[theme.typography.labelCaps, styles.sectionLabel, { color: theme.colors.onSurfaceVariant }]}>{t('activity.messageLabel')}</Text>
+                <Text style={[theme.typography.bodySm, { color: theme.colors.onSurface }]}>{selected.message}</Text>
+              </View>
+            ) : null}
+            {selected.error_code ? (
+              <View style={[styles.detailSection, { borderLeftColor: theme.colors.error }]}>
+                <Text style={[theme.typography.labelCaps, styles.sectionLabel, { color: theme.colors.error }]}>{t('activity.errorLabel')}</Text>
+                <Text style={[theme.typography.codeSm, { color: theme.colors.error }]}>{selected.error_code}</Text>
+              </View>
+            ) : null}
             {selected.kind === 'shell' && selected.source_kind === 'ai_progress' && isActiveOperation(selected) && (
               <Text style={{ color: theme.colors.onSurfaceVariant }}>{t('activity.shellStopScope')}</Text>
             )}
-            <Text style={{ color: theme.colors.onSurfaceVariant }}>
+            <Text style={[theme.typography.labelSm, { color: theme.colors.onSurfaceVariant }]}>
               {t('activity.updated', { value: new Date(selected.updated_at).toLocaleString() })}
             </Text>
             {selected.transitions && selected.transitions.length > 1 && (
-              <View>
-                <Text style={[theme.typography.titleMd, { color: theme.colors.onSurface }]}>{t('activity.timeline')}</Text>
-                {selected.transitions.map(entry => (
-                  <Text key={`${entry.at}-${entry.phase}-${entry.stage}`} style={{ color: theme.colors.onSurfaceVariant }}>
-                    {entry.stage
-                      ? t(`activity.stage.${entry.stage}`, { defaultValue: t(`activity.phase.${entry.phase}`) })
-                      : t(`activity.phase.${entry.phase}`)}
-                    {' · '}{new Date(entry.at).toLocaleTimeString()}
-                  </Text>
-                ))}
+              <View style={styles.detailSection}>
+                <Text style={[theme.typography.labelCaps, styles.sectionLabel, { color: theme.colors.onSurfaceVariant }]}>{t('activity.timeline')}</Text>
+                {selected.transitions.map((entry, idx) => {
+                  const isLast = idx === selected.transitions!.length - 1;
+                  return (
+                    <View key={`${entry.at}-${entry.phase}-${entry.stage}`} style={styles.timelineRow}>
+                      <View style={[styles.timelineDot, { backgroundColor: isLast ? phaseAccent(entry.phase) : theme.colors.outlineVariant }]} />
+                      <Text style={[theme.typography.labelSm, { color: isLast ? theme.colors.onSurface : theme.colors.onSurfaceVariant }]}>
+                        {entry.stage
+                          ? t(`activity.stage.${entry.stage}`, { defaultValue: t(`activity.phase.${entry.phase}`) })
+                          : t(`activity.phase.${entry.phase}`)}
+                      </Text>
+                      <Text style={[theme.typography.labelSm, styles.timelineTime, { color: theme.colors.onSurfaceVariant }]}>
+                        {new Date(entry.at).toLocaleTimeString([], { hour12: false })}
+                      </Text>
+                    </View>
+                  );
+                })}
               </View>
             )}
             {selected.session_id && (
@@ -234,16 +285,45 @@ export function OperationActivitySheet({ open, onClose, sessionId, initialSource
               data={visible}
               keyExtractor={row => row.operation_id}
               ListEmptyComponent={<Text style={{ color: theme.colors.onSurfaceVariant }}>{t('activity.empty')}</Text>}
-              renderItem={({ item }) => (
-                <Pressable accessibilityRole="button" onPress={() => setSelectedId(item.operation_id)}
-                  style={[styles.row, { borderBottomColor: theme.colors.outlineVariant }]}>
-                  <Text numberOfLines={2} style={[theme.typography.titleMd, { color: theme.colors.onSurface }]}>{item.title}</Text>
-                  <Text numberOfLines={2} style={{ color: theme.colors.onSurfaceVariant }}>{rowDetails(item)}</Text>
-                  {renderElapsed(item)}
-                  {renderProgress(item)}
-                  {renderCount(item)}
-                </Pressable>
-              )}
+              renderItem={({ item }) => {
+                const accent = phaseAccent(item.phase);
+                return (
+                  <Pressable
+                    accessibilityRole="button"
+                    onPress={() => setSelectedId(item.operation_id)}
+                    style={[styles.card, { borderLeftColor: accent }]}
+                  >
+                    <View style={styles.cardHeader}>
+                      <View style={[styles.phaseDot, { backgroundColor: accent }]} />
+                      <Text
+                        numberOfLines={1}
+                        style={[theme.typography.labelSm, styles.phaseText, { color: accent }]}
+                      >
+                        {phaseLabel(item.phase)}
+                      </Text>
+                      <Text numberOfLines={1} style={[theme.typography.labelSm, styles.sourceTag, { color: theme.colors.onSurfaceVariant }]}>
+                        {sourceLabel(item.source_kind)}
+                      </Text>
+                      {item.source_device_id ? (
+                        <Text numberOfLines={1} style={[theme.typography.labelSm, styles.sourceTag, { color: theme.colors.onSurfaceVariant }]}>
+                          {' · '}{deviceName(item.source_device_id)}
+                        </Text>
+                      ) : null}
+                    </View>
+                    <Text numberOfLines={2} style={[theme.typography.titleMd, styles.cardTitle, { color: theme.colors.onSurface }]}>
+                      {item.title}
+                    </Text>
+                    {item.step ? (
+                      <Text numberOfLines={1} style={[theme.typography.codeSm, styles.cardStep, { color: theme.colors.onSurfaceVariant }]}>
+                        {item.step}
+                      </Text>
+                    ) : null}
+                    {renderElapsed(item)}
+                    {renderProgress(item)}
+                    {renderCount(item)}
+                  </Pressable>
+                );
+              }}
             />
           </>
         )}
@@ -254,10 +334,45 @@ export function OperationActivitySheet({ open, onClose, sessionId, initialSource
 
 const styles = StyleSheet.create({
   body: { flex: 1, paddingHorizontal: 16 },
-  detail: { gap: 10 },
+  detail: { gap: 12, paddingBottom: 24 },
   filters: { flexWrap: 'wrap', flexDirection: 'row', gap: 12 },
   button: { minHeight: 44, justifyContent: 'center', paddingHorizontal: 8 },
-  row: { gap: 5, paddingVertical: 12, borderBottomWidth: StyleSheet.hairlineWidth },
+  /** 列表卡:左侧 3px 色条按 phase 着色,浅底 + 圆角,和 SubagentDrawer 的工具卡
+   *  同一视觉语言。 */
+  card: {
+    gap: 4,
+    paddingVertical: 10,
+    paddingHorizontal: 12,
+    marginBottom: 8,
+    borderRadius: 10,
+    borderLeftWidth: 3,
+    backgroundColor: 'rgba(128, 128, 128, 0.08)',
+  },
+  cardHeader: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  phaseDot: { width: 7, height: 7, borderRadius: 4 },
+  phaseText: { fontWeight: '600', letterSpacing: 0.3 },
+  sourceTag: { opacity: 0.85 },
+  cardTitle: { marginTop: 2 },
+  cardStep: { opacity: 0.85 },
+  detailCard: {
+    gap: 6,
+    paddingVertical: 12,
+    paddingHorizontal: 12,
+    borderRadius: 10,
+    borderLeftWidth: 3,
+    backgroundColor: 'rgba(128, 128, 128, 0.08)',
+  },
+  detailSection: {
+    gap: 4,
+    paddingVertical: 8,
+    paddingHorizontal: 12,
+    borderLeftWidth: 3,
+    borderLeftColor: 'transparent',
+  },
+  sectionLabel: { marginBottom: 2, opacity: 0.8 },
+  timelineRow: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 2 },
+  timelineDot: { width: 6, height: 6, borderRadius: 3 },
+  timelineTime: { marginLeft: 'auto', opacity: 0.7 },
   progressRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   track: { flex: 1, height: 4, borderRadius: 2, overflow: 'hidden' },
   fill: { height: '100%' },

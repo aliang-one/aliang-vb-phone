@@ -111,6 +111,8 @@
       "receiving": "正在接收",
       "saving": "正在保存到手机"
     },
+    "messageLabel": "任务消息",
+    "errorLabel": "错误",
     "timeline": "阶段记录",
     "rate": "{{value}}/秒",
     "eta": "预计剩余 {{value}} 分钟",

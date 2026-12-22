@@ -111,6 +111,8 @@
       "receiving": "Receiving",
       "saving": "Saving on phone"
     },
+    "messageLabel": "Message",
+    "errorLabel": "Error",
     "timeline": "Phase history",
     "rate": "{{value}}/s",
     "eta": "About {{value}} min remaining",
